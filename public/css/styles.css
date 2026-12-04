@@ -1888,6 +1888,85 @@ a {
   color: var(--text-primary);
 }
 
+/* Fulfillment Type Picker (Delivery vs Branch Pickup) */
+.fulfillment-picker-group {
+  margin-bottom: 14px;
+}
+
+.fulfillment-picker-label {
+  display: block;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.fulfillment-toggle-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+.fulfillment-option-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  border: 2px solid var(--border-subtle);
+  text-align: center;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.fulfillment-option-btn:hover {
+  border-color: var(--border-strong);
+}
+
+.fulfillment-option-btn.active {
+  border-color: var(--accent-orange);
+  background: rgba(242, 101, 34, 0.12);
+}
+
+.fulfillment-opt-title {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.fulfillment-opt-sub {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.fulfillment-option-btn.active .fulfillment-opt-sub {
+  color: #fdba74;
+}
+
+.pickup-info-box {
+  background: rgba(25, 92, 70, 0.18);
+  border: 1px solid var(--accent-emerald-border);
+  border-radius: var(--radius-md);
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 0.84rem;
+}
+
+.pickup-info-box strong {
+  color: #6ee7b7;
+  font-weight: 800;
+}
+
+.pickup-info-box span {
+  color: var(--text-secondary);
+}
+
 /* Payment Method Selection Cards */
 .payment-methods-grid {
   display: grid;

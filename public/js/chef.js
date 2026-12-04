@@ -60,6 +60,13 @@ function translatePayment(method) {
   return map[method] || method;
 }
 
+function isPickupOrder(order) {
+  return (
+    order?.fulfillmentType === 'pickup' ||
+    String(order?.deliveryAddress || '').trim() === 'استلام من الفرع'
+  );
+}
+
 function getStatusBadgeInfo(status) {
   switch (status) {
     case 'Pending':
@@ -426,11 +433,23 @@ function buildChefOrderCard(o) {
   time.textContent = formatDateAr(o.createdAt);
   left.append(code, time);
 
+  const isPickup = isPickupOrder(o);
   const badgeInfo = getStatusBadgeInfo(o.status);
+  const badgesWrap = document.createElement('div');
+  badgesWrap.style.display = 'flex';
+  badgesWrap.style.flexWrap = 'wrap';
+  badgesWrap.style.gap = '6px';
+  badgesWrap.style.justifyContent = 'flex-end';
+
+  const fulfillmentBadge = document.createElement('span');
+  fulfillmentBadge.className = `status-badge ${isPickup ? 'status-finished' : 'status-progress'}`;
+  fulfillmentBadge.textContent = isPickup ? 'استلام من الفرع' : 'توصيل للمنزل';
+
   const badge = document.createElement('span');
   badge.className = `status-badge ${badgeInfo.cls}`;
   badge.textContent = badgeInfo.text;
-  top.append(left, badge);
+  badgesWrap.append(fulfillmentBadge, badge);
+  top.append(left, badgesWrap);
   card.appendChild(top);
 
   if (o.status === 'Rejected' && o.rejectionReason) {
@@ -464,9 +483,9 @@ function buildChefOrderCard(o) {
 
   const addrDiv = document.createElement('div');
   addrDiv.className = 'full-span';
-  addrDiv.textContent = 'العنوان: ';
+  addrDiv.textContent = isPickup ? 'الاستلام: ' : 'العنوان: ';
   const addrStrong = document.createElement('strong');
-  addrStrong.textContent = o.deliveryAddress;
+  addrStrong.textContent = isPickup ? 'استلام مباشر من الفرع' : o.deliveryAddress;
   addrDiv.appendChild(addrStrong);
 
   infoGrid.append(nameDiv, phoneDiv, addrDiv);
@@ -539,7 +558,7 @@ function buildChefOrderCard(o) {
   totals.className = 'chef-order-totals';
   const feeSpan = document.createElement('span');
   feeSpan.className = 'muted-meta';
-  feeSpan.textContent = `التوصيل: ${formatPrice(o.deliveryFee)}`;
+  feeSpan.textContent = isPickup ? 'استلام من الفرع (بدون توصيل)' : `التوصيل: ${formatPrice(o.deliveryFee)}`;
   const grandStrong = document.createElement('strong');
   grandStrong.style.color = 'var(--accent-orange)';
   grandStrong.textContent = `الإجمالي: ${formatPrice(o.grandTotal)}`;
@@ -798,19 +817,22 @@ function printThermalReceipt(order) {
   dt.textContent = formatDateAr(order.createdAt);
   head.append(h2, sub, dt);
 
+  const isPickup = isPickupOrder(order);
   const cust = document.createElement('div');
   cust.className = 'thermal-section';
+  const c0 = document.createElement('div');
+  c0.textContent = `طريقة الاستلام: ${isPickup ? 'استلام من الفرع' : 'توصيل للمنزل'}`;
   const c1 = document.createElement('div');
   c1.textContent = `العميل: ${order.customerName}`;
   const c2 = document.createElement('div');
   c2.textContent = `الهاتف: ${order.customerPhone}`;
   const c3 = document.createElement('div');
-  c3.textContent = `العنوان: ${order.deliveryAddress}`;
+  c3.textContent = isPickup ? 'الاستلام: من الفرع' : `العنوان: ${order.deliveryAddress}`;
   const c4 = document.createElement('div');
   c4.textContent = `الدفع: ${translatePayment(order.paymentMethod)}${
     order.senderWalletPhone ? ' (' + order.senderWalletPhone + ')' : ''
   }`;
-  cust.append(c1, c2, c3, c4);
+  cust.append(c0, c1, c2, c3, c4);
   if (order.deliveryNotes) {
     const c5 = document.createElement('div');
     c5.textContent = `ملاحظات: ${order.deliveryNotes}`;
@@ -840,7 +862,7 @@ function printThermalReceipt(order) {
   const t1 = document.createElement('div');
   t1.textContent = `المجموع الفرعي: ${formatPrice(order.subtotal)}`;
   const t2 = document.createElement('div');
-  t2.textContent = `رسوم التوصيل: ${formatPrice(order.deliveryFee)}`;
+  t2.textContent = isPickup ? 'رسوم التوصيل: 0 ج.م (استلام من الفرع)' : `رسوم التوصيل: ${formatPrice(order.deliveryFee)}`;
   const t3 = document.createElement('div');
   t3.className = 'thermal-grand';
   t3.textContent = `الإجمالي النهائي: ${formatPrice(order.grandTotal)}`;

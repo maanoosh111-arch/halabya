@@ -325,6 +325,7 @@ async function startServer() {
       }
 
       const {
+        fulfillmentType,
         customerName,
         customerPhone,
         deliveryAddress,
@@ -341,9 +342,15 @@ async function startServer() {
           .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
           .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0));
 
+      const normalizedFulfillment =
+        String(fulfillmentType || '').trim().toLowerCase() === 'pickup' ? 'pickup' : 'delivery';
+      const isPickup = normalizedFulfillment === 'pickup';
+
       const cleanName = String(customerName || '').trim();
       const cleanPhone = normalizeDigits(customerPhone);
-      const cleanAddress = String(deliveryAddress || '').trim();
+      const cleanAddress = isPickup
+        ? 'استلام من الفرع'
+        : String(deliveryAddress || '').trim();
       const cleanNotes = String(deliveryNotes || '').trim();
       const cleanMethod = String(paymentMethod || '').trim();
       const cleanWalletPhone = normalizeDigits(senderWalletPhone);
@@ -354,7 +361,7 @@ async function startServer() {
       if (!cleanPhone || cleanPhone.replace(/\D/g, '').length < 8) {
         return res.status(400).json({ error: 'يرجى إدخال رقم هاتف صحيح.' });
       }
-      if (!cleanAddress || cleanAddress.length < 5) {
+      if (!isPickup && (!cleanAddress || cleanAddress.length < 5)) {
         return res.status(400).json({ error: 'يرجى إدخال عنوان التوصيل بالتفصيل.' });
       }
       if (!VALID_PAYMENT_METHODS.has(cleanMethod)) {
@@ -417,10 +424,11 @@ async function startServer() {
 
       subtotal = Math.round(subtotal * 100) / 100;
       totalProfit = Math.round(totalProfit * 100) / 100;
-      const deliveryFee = Number(settings.deliveryFee || 0);
+      const deliveryFee = isPickup ? 0 : Number(settings.deliveryFee || 0);
       const grandTotal = Math.round((subtotal + deliveryFee) * 100) / 100;
 
       const created = await createOrder({
+        fulfillmentType: normalizedFulfillment,
         customerName: cleanName,
         customerPhone: cleanPhone,
         deliveryAddress: cleanAddress,

@@ -364,13 +364,27 @@
             </div>
             <div id="cart-items-list" class="cart-items-list"></div>
 
+            <div class="fulfillment-picker-group">
+              <span class="fulfillment-picker-label">طريقة الاستلام</span>
+              <div class="fulfillment-toggle-grid" data-fulfillment-group="cart" role="radiogroup" aria-label="طريقة الاستلام">
+                <button type="button" class="fulfillment-option-btn active" data-fulfillment="delivery" role="radio" aria-checked="true">
+                  <span class="fulfillment-opt-title">توصيل للمنزل</span>
+                  <span class="fulfillment-opt-sub" id="cart-delivery-opt-fee">25 ج.م</span>
+                </button>
+                <button type="button" class="fulfillment-option-btn" data-fulfillment="pickup" role="radio" aria-checked="false">
+                  <span class="fulfillment-opt-title">استلام من الفرع</span>
+                  <span class="fulfillment-opt-sub">بدون رسوم توصيل</span>
+                </button>
+              </div>
+            </div>
+
             <div class="invoice-summary-card">
               <div class="invoice-row">
                 <span>المجموع الفرعي</span>
                 <strong id="cart-subtotal">0 ج.م</strong>
               </div>
-              <div class="invoice-row">
-                <span>رسوم التوصيل</span>
+              <div class="invoice-row" id="cart-delivery-fee-row">
+                <span id="cart-delivery-fee-label">رسوم التوصيل</span>
                 <strong id="cart-delivery-fee">25 ج.م</strong>
               </div>
               <div class="invoice-row invoice-grand">
@@ -396,6 +410,20 @@
 
           <form id="checkout-form" class="checkout-form" novalidate>
             <div class="form-group">
+              <label>طريقة الاستلام <span class="req">*</span></label>
+              <div class="fulfillment-toggle-grid" data-fulfillment-group="checkout" role="radiogroup" aria-label="طريقة الاستلام">
+                <button type="button" class="fulfillment-option-btn active" data-fulfillment="delivery" role="radio" aria-checked="true">
+                  <span class="fulfillment-opt-title">توصيل للمنزل</span>
+                  <span class="fulfillment-opt-sub" id="co-delivery-opt-fee">25 ج.م</span>
+                </button>
+                <button type="button" class="fulfillment-option-btn" data-fulfillment="pickup" role="radio" aria-checked="false">
+                  <span class="fulfillment-opt-title">استلام من الفرع</span>
+                  <span class="fulfillment-opt-sub">بدون رسوم توصيل</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="form-group">
               <label for="co-name">الاسم بالكامل <span class="req">*</span></label>
               <input type="text" id="co-name" class="form-input" placeholder="مثال: أحمد محمد" required />
             </div>
@@ -405,13 +433,18 @@
               <input type="tel" id="co-phone" class="form-input" dir="ltr" placeholder="01xxxxxxxxx" required />
             </div>
 
-            <div class="form-group">
+            <div class="form-group" id="co-address-group">
               <label for="co-address">عنوان التوصيل بالتفصيل <span class="req">*</span></label>
               <textarea id="co-address" class="form-textarea" rows="2" placeholder="الشارع، رقم العمارة، الدور، الشقة، علامة مميزة" required></textarea>
             </div>
 
+            <div id="co-pickup-info-box" class="pickup-info-box hidden">
+              <strong>الاستلام من الفرع</strong>
+              <span>سيتم تجهيز طلبك للاستلام المباشر من الفرع بدون رسوم توصيل.</span>
+            </div>
+
             <div class="form-group">
-              <label for="co-notes">ملاحظات التوصيل (اختياري)</label>
+              <label for="co-notes" id="co-notes-label">ملاحظات التوصيل (اختياري)</label>
               <input type="text" id="co-notes" class="form-input" placeholder="مثال: بدون شطة / الاتصال عند الوصول" />
             </div>
 
@@ -494,7 +527,7 @@
             <!-- COD Confirmation Card -->
             <div id="cod-pay-box" class="cod-confirm-box hidden">
               <div class="cod-confirm-title">تأكيد الدفع عند الاستلام</div>
-              <p class="cod-confirm-desc">
+              <p class="cod-confirm-desc" id="cod-confirm-desc">
                 سيتم دفع المبلغ الإجمالي نقداً لمندوب التوصيل عند استلام الطلب شاملاً رسوم التوصيل:
               </p>
               <strong class="cod-confirm-total" id="co-cod-total">0 ج.م</strong>
@@ -506,8 +539,8 @@
                 <span>المجموع الفرعي</span>
                 <strong id="co-subtotal">0 ج.م</strong>
               </div>
-              <div class="invoice-row">
-                <span>رسوم التوصيل</span>
+              <div class="invoice-row" id="co-delivery-fee-row">
+                <span id="co-delivery-fee-label">رسوم التوصيل</span>
                 <strong id="co-delivery-fee">25 ج.م</strong>
               </div>
               <div class="invoice-row invoice-grand">

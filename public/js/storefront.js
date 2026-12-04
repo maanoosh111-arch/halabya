@@ -37,6 +37,7 @@ const state = {
   modalImageIndex: 0,
   modalQty: 1,
   drawerStep: 'cart',
+  fulfillmentType: 'delivery',
   selectedPaymentMethod: 'Vodafone Cash',
   receiptDataUrl: '',
   lastSuccessOrder: null,
@@ -44,6 +45,13 @@ const state = {
   catalogLoading: true,
   catalogError: null,
 };
+
+function isPickupOrder(order) {
+  return (
+    order?.fulfillmentType === 'pickup' ||
+    String(order?.deliveryAddress || '').trim() === 'استلام من الفرع'
+  );
+}
 
 function escapeHtml(str) {
   return String(str ?? '')
@@ -716,7 +724,9 @@ function getCartTotals() {
     Math.round(
       state.cart.reduce((s, item) => s + Number(item.unitPrice) * Number(item.quantity), 0) * 100
     ) / 100;
-  const deliveryFee = state.cart.length > 0 ? Number(state.settings.deliveryFee || 0) : 0;
+  const isPickup = state.fulfillmentType === 'pickup';
+  const deliveryFee =
+    !isPickup && state.cart.length > 0 ? Number(state.settings.deliveryFee || 0) : 0;
   const grandTotal = Math.round((subtotal + deliveryFee) * 100) / 100;
   return { subtotal, deliveryFee, grandTotal };
 }
@@ -748,6 +758,7 @@ function setDrawerStep(step) {
   if (step === 'cart') {
     title.textContent = 'سلة الطلبات';
     cartStep.classList.remove('hidden');
+    updateFulfillmentUI();
     renderCartItems();
   } else if (step === 'checkout') {
     if (state.cart.length === 0) {
@@ -756,6 +767,7 @@ function setDrawerStep(step) {
     }
     title.textContent = 'إتمام الطلب والدفع';
     coStep.classList.remove('hidden');
+    updateFulfillmentUI();
     updatePaymentMethodUI();
     renderCartAndCheckoutTotals();
     updateCheckoutSubmitState();
@@ -873,16 +885,20 @@ function renderCartItems() {
 
 function renderCartAndCheckoutTotals() {
   const { subtotal, deliveryFee, grandTotal } = getCartTotals();
+  const isPickup = state.fulfillmentType === 'pickup';
+  const configuredFeeText = formatPrice(state.settings.deliveryFee || 0);
 
   const els = {
     'cart-subtotal': formatPrice(subtotal),
-    'cart-delivery-fee': formatPrice(deliveryFee),
+    'cart-delivery-fee': isPickup ? 'مجاناً (0 ج.م)' : formatPrice(deliveryFee),
     'cart-grand-total': formatPrice(grandTotal),
     'co-subtotal': formatPrice(subtotal),
-    'co-delivery-fee': formatPrice(deliveryFee),
+    'co-delivery-fee': isPickup ? 'مجاناً (0 ج.م)' : formatPrice(deliveryFee),
     'co-grand-total': formatPrice(grandTotal),
     'co-transfer-amount': formatPrice(grandTotal),
     'co-cod-total': formatPrice(grandTotal),
+    'cart-delivery-opt-fee': configuredFeeText,
+    'co-delivery-opt-fee': configuredFeeText,
   };
 
   for (const [id, text] of Object.entries(els)) {
@@ -892,6 +908,48 @@ function renderCartAndCheckoutTotals() {
 
   const coTransferNum = document.getElementById('co-transfer-number');
   if (coTransferNum) coTransferNum.textContent = state.settings.transferNumber;
+}
+
+function updateFulfillmentUI() {
+  const isPickup = state.fulfillmentType === 'pickup';
+
+  document.querySelectorAll('.fulfillment-option-btn').forEach((btn) => {
+    const isActive = btn.dataset.fulfillment === state.fulfillmentType;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-checked', isActive ? 'true' : 'false');
+  });
+
+  const addrGroup = document.getElementById('co-address-group');
+  const addrInput = document.getElementById('co-address');
+  const pickupInfo = document.getElementById('co-pickup-info-box');
+  const notesLabel = document.getElementById('co-notes-label');
+  const notesInput = document.getElementById('co-notes');
+  const codDesc = document.getElementById('cod-confirm-desc');
+  const cartFeeLabel = document.getElementById('cart-delivery-fee-label');
+  const coFeeLabel = document.getElementById('co-delivery-fee-label');
+
+  if (addrGroup) addrGroup.classList.toggle('hidden', isPickup);
+  if (pickupInfo) pickupInfo.classList.toggle('hidden', !isPickup);
+  if (addrInput) addrInput.required = !isPickup;
+
+  if (notesLabel) {
+    notesLabel.textContent = isPickup ? 'ملاحظات الطلب (اختياري)' : 'ملاحظات التوصيل (اختياري)';
+  }
+  if (notesInput) {
+    notesInput.placeholder = isPickup
+      ? 'مثال: بدون شطة / وقت الحضور المتوقع'
+      : 'مثال: بدون شطة / الاتصال عند الوصول';
+  }
+  if (codDesc) {
+    codDesc.textContent = isPickup
+      ? 'سيتم دفع المبلغ الإجمالي نقداً عند استلام الطلب من الفرع:'
+      : 'سيتم دفع المبلغ الإجمالي نقداً لمندوب التوصيل عند استلام الطلب شاملاً رسوم التوصيل:';
+  }
+  if (cartFeeLabel) cartFeeLabel.textContent = isPickup ? 'الاستلام' : 'رسوم التوصيل';
+  if (coFeeLabel) coFeeLabel.textContent = isPickup ? 'الاستلام' : 'رسوم التوصيل';
+
+  renderCartAndCheckoutTotals();
+  updateCheckoutSubmitState();
 }
 
 function updatePaymentMethodUI() {
@@ -993,6 +1051,7 @@ function getCheckoutValidationIssue() {
   const deliveryAddress = document.getElementById('co-address').value.trim();
   const senderWalletPhone = normalizeDigits(document.getElementById('co-wallet-phone').value.trim());
   const paymentMethod = state.selectedPaymentMethod;
+  const isPickup = state.fulfillmentType === 'pickup';
 
   if (!customerName || customerName.length < 2) {
     return { message: 'يرجى إدخال الاسم بالكامل.', fieldId: 'co-name' };
@@ -1000,7 +1059,7 @@ function getCheckoutValidationIssue() {
   if (!customerPhone || customerPhone.replace(/\D/g, '').length < 8) {
     return { message: 'يرجى إدخال رقم هاتف صحيح (8 أرقام على الأقل).', fieldId: 'co-phone' };
   }
-  if (!deliveryAddress || deliveryAddress.length < 5) {
+  if (!isPickup && (!deliveryAddress || deliveryAddress.length < 5)) {
     return { message: 'يرجى إدخال عنوان التوصيل بالتفصيل (5 أحرف على الأقل).', fieldId: 'co-address' };
   }
 
@@ -1068,7 +1127,10 @@ async function handleCheckoutSubmit(e) {
 
   const customerName = document.getElementById('co-name').value.trim();
   const customerPhone = normalizeDigits(document.getElementById('co-phone').value.trim());
-  const deliveryAddress = document.getElementById('co-address').value.trim();
+  const isPickup = state.fulfillmentType === 'pickup';
+  const deliveryAddress = isPickup
+    ? 'استلام من الفرع'
+    : document.getElementById('co-address').value.trim();
   const deliveryNotes = document.getElementById('co-notes').value.trim();
   const senderWalletPhone = normalizeDigits(document.getElementById('co-wallet-phone').value.trim());
   const paymentMethod = state.selectedPaymentMethod;
@@ -1083,6 +1145,7 @@ async function handleCheckoutSubmit(e) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
+        fulfillmentType: state.fulfillmentType,
         customerName,
         customerPhone,
         deliveryAddress,
@@ -1112,19 +1175,27 @@ async function handleCheckoutSubmit(e) {
 
     // Clear cart & receipt
     state.cart = [];
+    state.fulfillmentType = 'delivery';
     saveCart();
     clearReceiptImage();
     document.getElementById('checkout-form').reset();
+    updateFulfillmentUI();
 
     // Render Success Card
     document.getElementById('success-order-code').textContent = order.orderCode;
     const summaryEl = document.getElementById('success-summary-details');
     summaryEl.innerHTML = '';
 
+    const orderIsPickup = isPickupOrder(order);
     const rows = [
       ['وسيلة الدفع', translatePayment(order.paymentMethod)],
-      ['عنوان التوصيل', order.deliveryAddress],
-      ['رسوم التوصيل', formatPrice(order.deliveryFee)],
+      ['طريقة الاستلام', orderIsPickup ? 'استلام من الفرع' : 'توصيل للمنزل'],
+      ...(orderIsPickup
+        ? [['رسوم التوصيل', 'مجاناً (0 ج.م)']]
+        : [
+            ['عنوان التوصيل', order.deliveryAddress],
+            ['رسوم التوصيل', formatPrice(order.deliveryFee)],
+          ]),
       ['الإجمالي النهائي', formatPrice(order.grandTotal)],
     ];
     for (const [k, v] of rows) {
@@ -1267,11 +1338,17 @@ function renderMyOrdersList(orders) {
 
     const meta = document.createElement('div');
     meta.className = 'order-meta-grid';
+    const orderIsPickup = isPickupOrder(o);
     const metaPairs = [
       ['وسيلة الدفع', translatePayment(o.paymentMethod)],
       ...(o.senderWalletPhone ? [['رقم المحفظة', o.senderWalletPhone]] : []),
-      ['عنوان التوصيل', o.deliveryAddress],
-      ['رسوم التوصيل', formatPrice(o.deliveryFee)],
+      ['طريقة الاستلام', orderIsPickup ? 'استلام من الفرع' : 'توصيل للمنزل'],
+      ...(orderIsPickup
+        ? [['رسوم التوصيل', 'مجاناً (0 ج.م)']]
+        : [
+            ['عنوان التوصيل', o.deliveryAddress],
+            ['رسوم التوصيل', formatPrice(o.deliveryFee)],
+          ]),
       ['الإجمالي النهائي', formatPrice(o.grandTotal)],
     ];
     for (const [k, v] of metaPairs) {
@@ -1409,6 +1486,15 @@ function bindEvents() {
   });
   document.getElementById('back-to-cart-btn').addEventListener('click', () => {
     setDrawerStep('cart');
+  });
+
+  // Fulfillment type toggle (Cart & Checkout synced)
+  document.querySelectorAll('.fulfillment-option-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.fulfillmentType = btn.dataset.fulfillment === 'pickup' ? 'pickup' : 'delivery';
+      hideCheckoutError();
+      updateFulfillmentUI();
+    });
   });
 
   // Payment method options
