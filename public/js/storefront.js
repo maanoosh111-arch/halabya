@@ -8,6 +8,9 @@ const CUSTOMER_PHONE_KEY = 'halabiya_customer_phone_v1';
 const DESIGNER_BADGE_COLLAPSED_KEY = 'halabiya_designer_badge_collapsed_v1';
 const DESIGNER_WHATSAPP_URL =
   'https://api.whatsapp.com/send/?phone=201204457813&text&type=phone_number&app_absent=0';
+const PWA_INSTALLED_KEY = 'halabiya_pwa_installed_v1';
+const PWA_DISMISSED_UNTIL_KEY = 'halabiya_pwa_dismissed_until_v1';
+const PWA_DISMISS_COOLDOWN_MS = 1000 * 60 * 60 * 24 * 7; // 7 days
 const MAX_RECEIPT_BYTES = 8 * 1024 * 1024;
 
 const ordersChannel =
@@ -1579,6 +1582,223 @@ function bindEvents() {
   }
 
   initDesignerCreditWidget();
+  initPWAInstallAndOffline();
+}
+
+function isRunningStandalonePWA() {
+  try {
+    if (window.matchMedia('(display-mode: standalone)').matches) return true;
+    if (window.matchMedia('(display-mode: fullscreen)').matches) return true;
+    if (window.matchMedia('(display-mode: minimal-ui)').matches) return true;
+    if (window.navigator.standalone === true) return true;
+    if (document.referrer && document.referrer.startsWith('android-app://')) return true;
+  } catch {
+    // Ignore media query errors
+  }
+  return false;
+}
+
+function isIOSMobileBrowser() {
+  const ua = (window.navigator.userAgent || '').toLowerCase();
+  const isAppleMobile = /iphone|ipad|ipod/.test(ua);
+  const isIPadOS =
+    window.navigator.platform === 'MacIntel' && Number(window.navigator.maxTouchPoints || 0) > 1;
+  return isAppleMobile || isIPadOS;
+}
+
+function wasPromptRecentlyDismissed() {
+  try {
+    const until = Number(localStorage.getItem(PWA_DISMISSED_UNTIL_KEY) || 0);
+    return Number.isFinite(until) && until > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function initPWAInstallAndOffline() {
+  // Register Service Worker cleanly for installability & offline shell
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
+        // Ignore service worker registration errors in restricted contexts
+      });
+    });
+  }
+
+  // Offline / Online indicator
+  const offlineBanner = document.getElementById('pwa-offline-banner');
+  const syncOnlineStatus = () => {
+    if (!offlineBanner) return;
+    offlineBanner.classList.toggle('hidden', navigator.onLine !== false);
+  };
+  window.addEventListener('online', syncOnlineStatus);
+  window.addEventListener('offline', syncOnlineStatus);
+  syncOnlineStatus();
+
+  const headerBtn = document.getElementById('pwa-install-header-btn');
+  const banner = document.getElementById('pwa-install-banner');
+  const bannerInstallBtn = document.getElementById('pwa-banner-install-btn');
+  const bannerDismissBtn = document.getElementById('pwa-banner-dismiss-btn');
+  const bannerCloseBtn = document.getElementById('pwa-banner-close-btn');
+  const iosModal = document.getElementById('pwa-ios-modal');
+  const iosCloseX = document.getElementById('pwa-ios-close-x');
+  const iosCloseOk = document.getElementById('pwa-ios-close-ok');
+  const iosMarkInstalled = document.getElementById('pwa-ios-mark-installed');
+
+  const hideAllInstallUI = () => {
+    if (headerBtn) headerBtn.classList.add('hidden');
+    if (banner) banner.classList.add('hidden');
+    if (iosModal) iosModal.classList.add('hidden');
+  };
+
+  // If already launched as an installed app/shortcut, never show install prompt
+  if (isRunningStandalonePWA()) {
+    try {
+      localStorage.setItem(PWA_INSTALLED_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+    hideAllInstallUI();
+    return;
+  }
+
+  let deferredPrompt = window.__halabiyaDeferredPrompt || null;
+  let isInstalledKnown = false;
+  try {
+    isInstalledKnown = localStorage.getItem(PWA_INSTALLED_KEY) === '1';
+  } catch {
+    isInstalledKnown = false;
+  }
+
+  const revealInstallUI = () => {
+    if (isInstalledKnown || isRunningStandalonePWA()) return;
+    if (headerBtn) headerBtn.classList.remove('hidden');
+    if (banner && !wasPromptRecentlyDismissed()) {
+      setTimeout(() => {
+        if (!isInstalledKnown && !isRunningStandalonePWA() && !wasPromptRecentlyDismissed()) {
+          banner.classList.remove('hidden');
+        }
+      }, 900);
+    }
+  };
+
+  const dismissBannerTemporarily = () => {
+    if (banner) banner.classList.add('hidden');
+    try {
+      localStorage.setItem(PWA_DISMISSED_UNTIL_KEY, String(Date.now() + PWA_DISMISS_COOLDOWN_MS));
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const markInstalledPermanently = () => {
+    isInstalledKnown = true;
+    deferredPrompt = null;
+    window.__halabiyaDeferredPrompt = null;
+    try {
+      localStorage.setItem(PWA_INSTALLED_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+    hideAllInstallUI();
+  };
+
+  const openIOSGuide = () => {
+    if (iosModal) {
+      iosModal.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+    }
+  };
+
+  const closeIOSGuide = () => {
+    if (iosModal) {
+      iosModal.classList.add('hidden');
+      document.body.style.overflow = '';
+    }
+  };
+
+  const triggerInstallFlow = async () => {
+    if (deferredPrompt) {
+      try {
+        await deferredPrompt.prompt();
+        const choice = await deferredPrompt.userChoice;
+        if (choice && choice.outcome === 'accepted') {
+          markInstalledPermanently();
+          showToast('تم تثبيت تطبيق حلبية على جهازك بنجاح ✓');
+        } else {
+          deferredPrompt = null;
+          window.__halabiyaDeferredPrompt = null;
+          dismissBannerTemporarily();
+        }
+      } catch {
+        // Ignore prompt errors
+      }
+      return;
+    }
+
+    if (isIOSMobileBrowser()) {
+      if (banner) banner.classList.add('hidden');
+      openIOSGuide();
+    }
+  };
+
+  if (headerBtn) headerBtn.addEventListener('click', triggerInstallFlow);
+  if (bannerInstallBtn) bannerInstallBtn.addEventListener('click', triggerInstallFlow);
+  if (bannerDismissBtn) bannerDismissBtn.addEventListener('click', dismissBannerTemporarily);
+  if (bannerCloseBtn) bannerCloseBtn.addEventListener('click', dismissBannerTemporarily);
+  if (iosCloseX) iosCloseX.addEventListener('click', closeIOSGuide);
+  if (iosCloseOk) iosCloseOk.addEventListener('click', closeIOSGuide);
+  if (iosModal) {
+    iosModal.addEventListener('click', (e) => {
+      if (e.target.id === 'pwa-ios-modal') closeIOSGuide();
+    });
+  }
+  if (iosMarkInstalled) {
+    iosMarkInstalled.addEventListener('click', () => {
+      closeIOSGuide();
+      markInstalledPermanently();
+    });
+  }
+
+  // Chromium fires beforeinstallprompt ONLY when app is installable AND NOT installed
+  const handlePromptEvent = (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    window.__halabiyaDeferredPrompt = e;
+    isInstalledKnown = false;
+    try {
+      localStorage.removeItem(PWA_INSTALLED_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    revealInstallUI();
+  };
+
+  window.addEventListener('beforeinstallprompt', handlePromptEvent);
+
+  window.addEventListener('appinstalled', () => {
+    markInstalledPermanently();
+    showToast('تم تثبيت تطبيق حلبية بنجاح ✓');
+  });
+
+  // Also check installed related apps if supported
+  if (typeof navigator.getInstalledRelatedApps === 'function') {
+    navigator
+      .getInstalledRelatedApps()
+      .then((apps) => {
+        if (Array.isArray(apps) && apps.length > 0) {
+          markInstalledPermanently();
+        }
+      })
+      .catch(() => {});
+  }
+
+  if (deferredPrompt) {
+    handlePromptEvent(deferredPrompt);
+  } else if (isIOSMobileBrowser() && !isInstalledKnown) {
+    // iOS Safari does not support beforeinstallprompt; guide only when not previously installed/dismissed
+    revealInstallUI();
+  }
 }
 
 function initDesignerCreditWidget() {

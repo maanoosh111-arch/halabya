@@ -1,0 +1,35 @@
+{
+  "id": "/",
+  "name": "حلبية للمشويات والمأكولات",
+  "short_name": "حلبية",
+  "description": "حلبية للمشويات والمأكولات — اطلب أشهى المشويات والحواوشي والسندوتشات على الفحم مع التوصيل السريع أو الاستلام من الفرع.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "dir": "rtl",
+  "lang": "ar",
+  "theme_color": "#000000",
+  "background_color": "#000000",
+  "prefer_related_applications": false,
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

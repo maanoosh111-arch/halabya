@@ -6,8 +6,8 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "node -e \"const fs=require('fs');const req=['public/index.html','public/887chef999/index.html','public/887med-link999/index.html','public/css/styles.css','public/js/config.js','public/js/storefront.js','public/js/chef.js','public/js/med-link.js'];for(const f of req){if(!fs.existsSync(f))throw new Error('Missing '+f);}console.log('Pure HTML5/CSS3/Vanilla JS frontend verified (no build required)');\"",
-    "lint": "node --check server.js && node --check lib/db.js && node --check lib/sheets.js && node --check lib/whatsapp-relay.js && for f in lib/medlink/*.js; do node --check \"$f\" || exit 1; done && node --check public/js/config.js && node --check public/js/storefront.js && node --check public/js/chef.js && node --check public/js/med-link.js"
+    "build": "node -e \"const fs=require('fs');const req=['public/index.html','public/887chef999/index.html','public/887med-link999/index.html','public/css/styles.css','public/js/config.js','public/js/storefront.js','public/js/chef.js','public/js/med-link.js','public/manifest.webmanifest','public/sw.js','public/apple-touch-icon.png','public/pwa-192x192.png','public/pwa-512x512.png','public/pwa-maskable-512x512.png'];for(const f of req){if(!fs.existsSync(f))throw new Error('Missing '+f);}console.log('Pure HTML5/CSS3/Vanilla JS frontend verified (no build required)');\"",
+    "lint": "node --check server.js && node --check lib/db.js && node --check lib/sheets.js && node --check lib/whatsapp-relay.js && for f in lib/medlink/*.js; do node --check \"$f\" || exit 1; done && node --check public/js/config.js && node --check public/js/storefront.js && node --check public/js/chef.js && node --check public/js/med-link.js && node --check public/sw.js"
   },
   "dependencies": {
     "@whiskeysockets/baileys": "^7.0.0-rc14",
