@@ -57,3 +57,27 @@ revoke all on table public.orders from anon, authenticated;
 grant usage on schema public to service_role;
 grant all on table public.store_settings to service_role;
 grant all on table public.orders to service_role;
+
+create table if not exists daily_deals (
+  id text primary key,
+  name text not null,
+  description text not null,
+  image_url text not null,
+  price numeric not null,
+  original_price numeric not null,
+  duration_hours numeric not null,
+  is_archived boolean not null default false,
+  archive_reason text not null default '',
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null,
+  archived_at timestamptz null,
+  updated_at timestamptz not null default now()
+);
+
+create index if not exists idx_daily_deals_expires_at on daily_deals (expires_at desc);
+create index if not exists idx_daily_deals_archived on daily_deals (is_archived, created_at desc);
+
+alter table public.daily_deals enable row level security;
+revoke all on table public.daily_deals from anon, authenticated;
+grant all on table public.daily_deals to service_role;
+

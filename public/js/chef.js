@@ -23,6 +23,8 @@ const state = {
   settings: null,
   settingsDirty: false,
   catalog: [],
+  deals: { active: [], archived: [] },
+  dealImageDataUrl: '',
   selectedArchiveIds: new Set(),
   audioMuted: false,
   audioCtx: null,
@@ -286,12 +288,20 @@ async function enterDashboard() {
   document.getElementById('chef-auth-screen').classList.add('hidden');
   document.getElementById('chef-dashboard-screen').classList.remove('hidden');
 
-  await Promise.all([fetchOrdersAndSettings(), fetchAnalytics(), fetchChefCatalog()]);
+  await Promise.all([
+    fetchOrdersAndSettings(),
+    fetchAnalytics(),
+    fetchChefCatalog(),
+    fetchChefDeals(),
+  ]);
 
   if (state.pollTimer) clearInterval(state.pollTimer);
   state.pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') {
       fetchOrdersAndSettings();
+      if (state.activeTab === 'deals') {
+        fetchChefDeals();
+      }
     }
   }, 5000);
 }
@@ -1290,6 +1300,390 @@ function renderChefCatalogTable() {
 }
 
 // =========================================================
+// TAB 5: DAILY DEALS ("عرض اليوم") & ARCHIVE
+// =========================================================
+function compressDealImageToDataUrl(dataUrl, maxDim = 1280, quality = 0.8) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        const scale = Math.min(maxDim / width, maxDim / height);
+        width = Math.max(1, Math.round(width * scale));
+        height = Math.max(1, Math.round(height * scale));
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve(dataUrl);
+        return;
+      }
+      ctx.drawImage(img, 0, 0, width, height);
+      const compressed = canvas.toDataURL('image/jpeg', quality);
+      resolve(compressed.length < dataUrl.length ? compressed : dataUrl);
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+function isValidDealImageValue(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  if (s.startsWith('data:image/')) {
+    return /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=]+$/i.test(s);
+  }
+  try {
+    const u = new URL(s);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function formatRemainingDurationAr(expiresAtIso) {
+  const diffMs = Date.parse(expiresAtIso) - Date.now();
+  if (!Number.isFinite(diffMs) || diffMs <= 0) return 'انتهت المدة';
+  const totalMins = Math.ceil(diffMs / 60000);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours > 0 && mins > 0) return `متبقي ${hours} س و ${mins} د`;
+  if (hours > 0) return `متبقي ${hours} ساعة`;
+  return `متبقي ${mins} دقيقة`;
+}
+
+function showDealFormError(msg) {
+  const el = document.getElementById('deal-form-error');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+function hideDealFormError() {
+  const el = document.getElementById('deal-form-error');
+  if (el) el.classList.add('hidden');
+}
+
+function updateDealImagePreview(src) {
+  const wrap = document.getElementById('deal-image-preview-wrap');
+  const img = document.getElementById('deal-image-preview-img');
+  const clearBtn = document.getElementById('deal-image-clear-btn');
+  if (!wrap || !img || !clearBtn) return;
+
+  if (src && isValidDealImageValue(src)) {
+    img.src = src;
+    wrap.classList.remove('hidden');
+    clearBtn.classList.remove('hidden');
+  } else {
+    img.removeAttribute('src');
+    wrap.classList.add('hidden');
+    clearBtn.classList.toggle('hidden', !state.dealImageDataUrl && !document.getElementById('deal-image-url').value.trim());
+  }
+}
+
+function clearDealImageSelection() {
+  state.dealImageDataUrl = '';
+  const urlInput = document.getElementById('deal-image-url');
+  const fileInput = document.getElementById('deal-image-file');
+  if (urlInput) urlInput.value = '';
+  if (fileInput) fileInput.value = '';
+  updateDealImagePreview('');
+}
+
+function handleDealImageFileChange(file) {
+  if (!file) return;
+  if (!file.type.startsWith('image/')) {
+    showDealFormError('يرجى اختيار ملف صورة صالح.');
+    return;
+  }
+  if (file.size > 8 * 1024 * 1024) {
+    showDealFormError('حجم صورة العرض يجب ألا يتجاوز 8 ميجابايت.');
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = async () => {
+    let dataUrl = String(reader.result || '');
+    if (dataUrl.startsWith('data:image/')) {
+      dataUrl = await compressDealImageToDataUrl(dataUrl, 1280, 0.8);
+    }
+    state.dealImageDataUrl = dataUrl;
+    const urlInput = document.getElementById('deal-image-url');
+    if (urlInput) urlInput.value = '';
+    hideDealFormError();
+    updateDealImagePreview(dataUrl);
+  };
+  reader.readAsDataURL(file);
+}
+
+async function fetchChefDeals() {
+  if (!state.authenticated) return;
+  try {
+    const res = await chefFetch('/api/chef/deals');
+    if (!res.ok) return;
+    const data = await res.json();
+    state.deals = {
+      active: Array.isArray(data.activeDeals) ? data.activeDeals : [],
+      archived: Array.isArray(data.archivedDeals) ? data.archivedDeals : [],
+    };
+    renderChefDeals();
+  } catch {
+    // Ignore transient deal fetch error
+  }
+}
+
+function buildChefDealCard(deal, isArchived) {
+  const card = document.createElement('div');
+  card.className = `chef-deal-item ${isArchived ? 'is-archived' : ''}`;
+
+  const thumb = document.createElement('img');
+  thumb.className = 'chef-deal-thumb';
+  thumb.src = deal.imageUrl || BRAND_LOGO_URL;
+  thumb.alt = deal.name;
+  thumb.referrerPolicy = 'no-referrer';
+  thumb.onerror = () => {
+    thumb.src = BRAND_LOGO_URL;
+  };
+
+  const info = document.createElement('div');
+  info.className = 'chef-deal-info';
+
+  const topRow = document.createElement('div');
+  topRow.className = 'chef-deal-top-row';
+
+  const nameEl = document.createElement('strong');
+  nameEl.className = 'chef-deal-name';
+  nameEl.textContent = deal.name;
+
+  const badge = document.createElement('span');
+  if (isArchived) {
+    badge.className = 'status-badge status-rejected';
+    badge.textContent = deal.archiveReason === 'manual' ? 'أرشفة يدوية' : 'انتهت المدة';
+  } else {
+    badge.className = 'status-badge status-finished';
+    badge.textContent = formatRemainingDurationAr(deal.expiresAt);
+  }
+  topRow.append(nameEl, badge);
+
+  const descEl = document.createElement('p');
+  descEl.className = 'chef-deal-desc';
+  descEl.textContent = deal.description;
+
+  const meta = document.createElement('div');
+  meta.className = 'chef-deal-meta';
+
+  const newPrice = document.createElement('strong');
+  newPrice.className = 'chef-deal-price-new';
+  newPrice.textContent = formatPrice(deal.price);
+
+  const oldPrice = document.createElement('span');
+  oldPrice.className = 'chef-deal-price-old';
+  oldPrice.textContent = `بدلاً من ${formatPrice(deal.originalPrice)}`;
+
+  const dur = document.createElement('span');
+  dur.className = 'muted-meta';
+  dur.textContent = isArchived
+    ? `أُضيف: ${formatDateAr(deal.createdAt)}`
+    : `المدة: ${deal.durationHours} ساعة · ينتهي: ${formatDateAr(deal.expiresAt)}`;
+
+  meta.append(newPrice, oldPrice, dur);
+
+  const actions = document.createElement('div');
+  actions.className = 'chef-deal-actions';
+
+  if (!isArchived) {
+    const archiveBtn = document.createElement('button');
+    archiveBtn.type = 'button';
+    archiveBtn.className = 'btn-danger-outline';
+    archiveBtn.textContent = 'إنهاء ونقل للأرشيف';
+    archiveBtn.addEventListener('click', () => {
+      openConfirmModal(
+        `إنهاء العرض "${deal.name}"؟`,
+        'سيتم إخفاء العرض فوراً من المتجر ونقله إلى أرشيف العروض.',
+        () => archiveChefDeal(deal.id)
+      );
+    });
+    actions.appendChild(archiveBtn);
+  } else {
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'btn-danger-outline';
+    delBtn.textContent = 'حذف نهائياً';
+    delBtn.addEventListener('click', () => {
+      openConfirmModal(
+        `حذف العرض "${deal.name}" نهائياً؟`,
+        'سيتم حذف هذا العرض نهائياً من أرشيف العروض.',
+        () => deleteChefDeal(deal.id)
+      );
+    });
+    actions.appendChild(delBtn);
+  }
+
+  info.append(topRow, descEl, meta, actions);
+  card.append(thumb, info);
+  return card;
+}
+
+function renderChefDeals() {
+  const active = state.deals.active || [];
+  const archived = state.deals.archived || [];
+
+  const tabCountEl = document.getElementById('tab-count-deals');
+  const activeBadgeEl = document.getElementById('chef-active-deals-badge');
+  const archivedCountEl = document.getElementById('chef-archived-deals-count');
+  const clearArchiveBtn = document.getElementById('chef-clear-deals-archive-btn');
+  const activeList = document.getElementById('chef-active-deals-list');
+  const activeEmpty = document.getElementById('chef-active-deals-empty');
+  const archivedList = document.getElementById('chef-archived-deals-list');
+  const archivedEmpty = document.getElementById('chef-archived-deals-empty');
+
+  if (tabCountEl) tabCountEl.textContent = String(active.length);
+  if (activeBadgeEl) activeBadgeEl.textContent = `${active.length} نشط`;
+  if (archivedCountEl) archivedCountEl.textContent = String(archived.length);
+  if (clearArchiveBtn) clearArchiveBtn.disabled = archived.length === 0;
+
+  if (activeList && activeEmpty) {
+    activeList.innerHTML = '';
+    activeEmpty.classList.toggle('hidden', active.length > 0);
+    for (const d of active) {
+      activeList.appendChild(buildChefDealCard(d, false));
+    }
+  }
+
+  if (archivedList && archivedEmpty) {
+    archivedList.innerHTML = '';
+    archivedEmpty.classList.toggle('hidden', archived.length > 0);
+    for (const d of archived) {
+      archivedList.appendChild(buildChefDealCard(d, true));
+    }
+  }
+}
+
+async function handleCreateDealSubmit(e) {
+  e.preventDefault();
+  hideDealFormError();
+
+  const urlValue = document.getElementById('deal-image-url').value.trim();
+  const imageUrl = urlValue || state.dealImageDataUrl;
+  const name = document.getElementById('deal-name').value.trim();
+  const description = document.getElementById('deal-description').value.trim();
+  const price = Number(document.getElementById('deal-price').value);
+  const originalPrice = Number(document.getElementById('deal-original-price').value);
+  const durationHours = Number(document.getElementById('deal-duration-hours').value);
+
+  if (!isValidDealImageValue(imageUrl)) {
+    showDealFormError('يرجى رفع صورة العرض أو إدخال رابط صورة Cloudinary / HTTP صحيح.');
+    return;
+  }
+  if (!name || name.length < 2) {
+    showDealFormError('يرجى إدخال اسم العرض (حرفان على الأقل).');
+    return;
+  }
+  if (!description || description.length < 3) {
+    showDealFormError('يرجى إدخال وصف العرض.');
+    return;
+  }
+  if (!Number.isFinite(price) || price <= 0) {
+    showDealFormError('يرجى إدخال سعر العرض بشكل صحيح.');
+    return;
+  }
+  if (!Number.isFinite(originalPrice) || originalPrice <= 0) {
+    showDealFormError('يرجى إدخال سعر العرض بدلاً من بشكل صحيح.');
+    return;
+  }
+  if (originalPrice <= price) {
+    showDealFormError('يجب أن يكون "سعر العرض بدلاً من" أكبر من "سعر العرض".');
+    return;
+  }
+  if (!Number.isFinite(durationHours) || durationHours < 0.25 || durationHours > 720) {
+    showDealFormError('يرجى إدخال مدة العرض بالساعة (من 0.25 إلى 720 ساعة).');
+    return;
+  }
+
+  const submitBtn = document.getElementById('chef-deal-submit-btn');
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = 'جاري نشر العرض...';
+  }
+
+  try {
+    const res = await chefFetch('/api/chef/deals', {
+      method: 'POST',
+      body: JSON.stringify({
+        imageUrl,
+        name,
+        description,
+        price,
+        originalPrice,
+        durationHours,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'تعذر إضافة العرض.');
+
+    document.getElementById('chef-deal-form').reset();
+    clearDealImageSelection();
+    showToast('تم نشر عرض اليوم بنجاح');
+    await fetchChefDeals();
+    if (ordersChannel) {
+      ordersChannel.postMessage({ type: 'DEALS_UPDATED' });
+    }
+  } catch (err) {
+    showDealFormError(err.message || 'تعذر إضافة العرض.');
+  } finally {
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'نشر عرض اليوم';
+    }
+  }
+}
+
+async function archiveChefDeal(id) {
+  try {
+    const res = await chefFetch(`/api/chef/deals/${encodeURIComponent(id)}/archive`, {
+      method: 'PATCH',
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'تعذر أرشفة العرض.');
+    showToast('تم نقل العرض إلى أرشيف العروض');
+    await fetchChefDeals();
+    if (ordersChannel) {
+      ordersChannel.postMessage({ type: 'DEALS_UPDATED' });
+    }
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function deleteChefDeal(id) {
+  try {
+    const res = await chefFetch(`/api/chef/deals/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'تعذر حذف العرض.');
+    showToast('تم حذف العرض نهائياً');
+    await fetchChefDeals();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function clearChefDealsArchive() {
+  try {
+    const res = await chefFetch('/api/chef/deals/clear-archive', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'تعذر مسح أرشيف العروض.');
+    showToast(`تم مسح ${Number(data.deletedCount || 0)} عرض من الأرشيف`);
+    await fetchChefDeals();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+// =========================================================
 // EVENT BINDINGS & INIT
 // =========================================================
 function bindEvents() {
@@ -1335,6 +1729,8 @@ function bindEvents() {
         fetchAnalytics();
       } else if (state.activeTab === 'settings') {
         fetchChefCatalog(false);
+      } else if (state.activeTab === 'deals') {
+        fetchChefDeals();
       }
     });
   });
@@ -1447,6 +1843,44 @@ function bindEvents() {
     fetchChefCatalog(true);
   });
 
+  // Daily Deals form & controls
+  const dealForm = document.getElementById('chef-deal-form');
+  if (dealForm) {
+    dealForm.addEventListener('submit', handleCreateDealSubmit);
+  }
+  const dealUrlInput = document.getElementById('deal-image-url');
+  if (dealUrlInput) {
+    dealUrlInput.addEventListener('input', () => {
+      hideDealFormError();
+      const val = dealUrlInput.value.trim();
+      if (val) state.dealImageDataUrl = '';
+      updateDealImagePreview(val || state.dealImageDataUrl);
+    });
+  }
+  const dealFileInput = document.getElementById('deal-image-file');
+  if (dealFileInput) {
+    dealFileInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) handleDealImageFileChange(file);
+    });
+  }
+  const dealClearBtn = document.getElementById('deal-image-clear-btn');
+  if (dealClearBtn) {
+    dealClearBtn.addEventListener('click', clearDealImageSelection);
+  }
+  const clearDealsArchBtn = document.getElementById('chef-clear-deals-archive-btn');
+  if (clearDealsArchBtn) {
+    clearDealsArchBtn.addEventListener('click', () => {
+      const cnt = (state.deals.archived || []).length;
+      if (cnt === 0) return;
+      openConfirmModal(
+        'مسح أرشيف العروض بالكامل؟',
+        `سيتم حذف جميع العروض المؤرشفة (${cnt}) نهائياً.`,
+        clearChefDealsArchive
+      );
+    });
+  }
+
   // Modals
   document.getElementById('rm-close-btn').addEventListener('click', closeReceiptModal);
   document.getElementById('rm-close-btn-2').addEventListener('click', closeReceiptModal);
@@ -1479,16 +1913,23 @@ function bindEvents() {
 
   if (ordersChannel) {
     ordersChannel.onmessage = () => {
-      if (state.authenticated) fetchOrdersAndSettings();
+      if (state.authenticated) {
+        fetchOrdersAndSettings();
+        fetchChefDeals();
+      }
     };
   }
 
   window.addEventListener('focus', () => {
-    if (state.authenticated) fetchOrdersAndSettings();
+    if (state.authenticated) {
+      fetchOrdersAndSettings();
+      fetchChefDeals();
+    }
   });
   document.addEventListener('visibilitychange', () => {
     if (state.authenticated && document.visibilityState === 'visible') {
       fetchOrdersAndSettings();
+      fetchChefDeals();
     }
   });
 }

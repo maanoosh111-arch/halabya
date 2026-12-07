@@ -192,6 +192,33 @@
 
     <!-- Main Catalog Section -->
     <main class="container catalog-main" id="catalog-section">
+      <!-- Daily Deals Section (Hidden automatically when no active deals exist) -->
+      <section id="daily-deals-section" class="daily-deals-section hidden" aria-label="عرض اليوم">
+        <div class="daily-deals-header">
+          <div class="daily-deals-heading">
+            <h2 class="daily-deals-title">عرض اليوم</h2>
+            <span class="daily-deals-count-tag" id="daily-deals-count-label">1 عرض</span>
+          </div>
+          <div class="daily-deals-controls hidden" id="daily-deals-controls">
+            <button type="button" id="daily-deals-prev" class="daily-deals-nav-btn" aria-label="العرض السابق">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="9 18 15 12 9 6"></polyline>
+              </svg>
+            </button>
+            <button type="button" id="daily-deals-next" class="daily-deals-nav-btn" aria-label="العرض التالي">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="daily-deals-viewport" id="daily-deals-viewport" role="region" aria-roledescription="carousel" aria-label="عروض اليوم">
+          <div class="daily-deals-track" id="daily-deals-track"></div>
+        </div>
+        <div class="daily-deals-dots hidden" id="daily-deals-dots"></div>
+      </section>
+
       <div class="catalog-section-header">
         <div class="catalog-heading-group">
           <h1 class="catalog-title">قائمة حلبية المختارة</h1>

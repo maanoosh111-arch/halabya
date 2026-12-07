@@ -17,6 +17,13 @@ import {
   getOrderReceiptById,
   softDeleteArchivedOrders,
   checkDatabaseConnection,
+  expireOverdueDeals,
+  listActiveDealsPublic,
+  listAllDealsInternal,
+  createDeal,
+  archiveDealById,
+  deleteDealById,
+  clearArchivedDeals,
 } from './lib/db.js';
 import {
   isWhatsappRelayConfigured,
@@ -192,6 +199,23 @@ function validateReceiptDataUrl(dataUrl) {
   return approxBytes <= 8 * 1024 * 1024;
 }
 
+function validateDealImageInput(rawValue) {
+  const val = String(rawValue || '').trim();
+  if (!val) return null;
+  if (val.startsWith('data:image/')) {
+    return validateReceiptDataUrl(val) ? val : null;
+  }
+  try {
+    const parsed = new URL(val);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function toChefOrderSummary(order) {
   const { receiptImage, receiptUnavailable, ...rest } = order;
   return {
@@ -295,6 +319,15 @@ async function startServer() {
     }
   });
 
+  app.get('/api/deals', async (_req, res) => {
+    try {
+      const deals = await listActiveDealsPublic();
+      res.json({ deals });
+    } catch (err) {
+      res.status(500).json({ error: 'تعذر تحميل عروض اليوم.' });
+    }
+  });
+
   app.get('/api/orders', async (req, res) => {
     try {
       const codesParam = String(req.query.codes || '');
@@ -383,9 +416,13 @@ async function startServer() {
         }
       }
 
-      const catalog = await getInternalCatalog({ fresh: false });
+      const [catalog, activeDeals] = await Promise.all([
+        getInternalCatalog({ fresh: false }),
+        listActiveDealsPublic(),
+      ]);
       const catalogById = new Map(catalog.products.map((p) => [p.id, p]));
       const catalogBySlug = new Map(catalog.products.map((p) => [p.slug, p]));
+      const dealById = new Map(activeDeals.map((d) => [d.id, d]));
 
       const normalizedItems = [];
       let subtotal = 0;
@@ -399,22 +436,34 @@ async function startServer() {
 
         const product =
           catalogById.get(reqItem.productId) || catalogBySlug.get(reqItem.slug);
-        if (!product) {
-          return res.status(400).json({ error: 'أحد المنتجات في السلة لم يعد متاحاً.' });
+        const deal =
+          !product
+            ? dealById.get(reqItem.productId) || dealById.get(reqItem.slug)
+            : null;
+
+        if (!product && !deal) {
+          const isExpiredDeal =
+            String(reqItem.productId || '').startsWith('deal-') ||
+            String(reqItem.slug || '').startsWith('deal-');
+          return res.status(400).json({
+            error: isExpiredDeal
+              ? 'انتهت مدة هذا العرض ولم يعد متاحاً للطلب.'
+              : 'أحد المنتجات في السلة لم يعد متاحاً.',
+          });
         }
 
-        const unitPrice = Number(product.price);
-        const unitProfitSnapshot = Number(product.profit);
+        const unitPrice = product ? Number(product.price) : Number(deal.price);
+        const unitProfitSnapshot = product ? Number(product.profit) : 0;
         const lineTotal = Math.round(unitPrice * qty * 100) / 100;
 
         subtotal += lineTotal;
         totalProfit += Math.round(unitProfitSnapshot * qty * 100) / 100;
 
         normalizedItems.push({
-          productId: product.id,
-          slug: product.slug,
-          name: product.name,
-          category: product.category,
+          productId: product ? product.id : deal.id,
+          slug: product ? product.slug : deal.id,
+          name: product ? product.name : deal.name,
+          category: product ? product.category : 'عرض اليوم',
           unitPrice,
           quantity: qty,
           lineTotal,
@@ -858,6 +907,112 @@ async function startServer() {
     }
   });
 
+  // --- Chef Daily Deals Management ---
+  app.get('/api/chef/deals', requireChefAuth, async (_req, res) => {
+    try {
+      const allDeals = await listAllDealsInternal();
+      res.json({
+        activeDeals: allDeals.filter((d) => !d.isArchived),
+        archivedDeals: allDeals.filter((d) => d.isArchived),
+      });
+    } catch (err) {
+      res.status(500).json({ error: 'تعذر تحميل عروض اليوم.' });
+    }
+  });
+
+  app.post('/api/chef/deals', requireChefAuth, async (req, res) => {
+    try {
+      const { imageUrl, name, description, price, originalPrice, durationHours } = req.body || {};
+
+      const cleanImage = validateDealImageInput(imageUrl);
+      if (!cleanImage) {
+        return res.status(400).json({
+          error: 'يرجى إرفاق صورة العرض أو إدخال رابط صورة Cloudinary / HTTP صحيح.',
+        });
+      }
+
+      const cleanName = String(name || '').trim();
+      if (cleanName.length < 2 || cleanName.length > 120) {
+        return res.status(400).json({ error: 'يرجى إدخال اسم العرض بشكل صحيح (حرفان على الأقل).' });
+      }
+
+      const cleanDesc = String(description || '').trim();
+      if (cleanDesc.length < 3 || cleanDesc.length > 500) {
+        return res.status(400).json({ error: 'يرجى إدخال وصف العرض بشكل واضح.' });
+      }
+
+      const parsedPrice = Number(price);
+      if (!Number.isFinite(parsedPrice) || parsedPrice <= 0 || parsedPrice > 100000) {
+        return res.status(400).json({ error: 'يرجى إدخال سعر العرض بشكل صحيح.' });
+      }
+
+      const parsedOriginalPrice = Number(originalPrice);
+      if (!Number.isFinite(parsedOriginalPrice) || parsedOriginalPrice <= 0 || parsedOriginalPrice > 100000) {
+        return res.status(400).json({ error: 'يرجى إدخال سعر العرض بدلاً من بشكل صحيح.' });
+      }
+
+      if (parsedOriginalPrice <= parsedPrice) {
+        return res.status(400).json({
+          error: 'يجب أن يكون "سعر العرض بدلاً من" أكبر من "سعر العرض" الحالي.',
+        });
+      }
+
+      const parsedDuration = Number(durationHours);
+      if (!Number.isFinite(parsedDuration) || parsedDuration < 0.25 || parsedDuration > 720) {
+        return res.status(400).json({
+          error: 'يرجى إدخال مدة العرض بالساعة بشكل صحيح (من 0.25 إلى 720 ساعة).',
+        });
+      }
+
+      const created = await createDeal({
+        imageUrl: cleanImage,
+        name: cleanName,
+        description: cleanDesc,
+        price: parsedPrice,
+        originalPrice: parsedOriginalPrice,
+        durationHours: parsedDuration,
+      });
+
+      res.status(201).json({ deal: created });
+    } catch (err) {
+      console.error('[api/chef/deals POST]', err);
+      res.status(500).json({ error: 'تعذر إضافة العرض.' });
+    }
+  });
+
+  app.patch('/api/chef/deals/:id/archive', requireChefAuth, async (req, res) => {
+    try {
+      const updated = await archiveDealById(req.params.id, 'manual');
+      if (!updated) {
+        return res.status(404).json({ error: 'العرض غير موجود.' });
+      }
+      res.json({ deal: updated });
+    } catch (err) {
+      res.status(500).json({ error: 'تعذر أرشفة العرض.' });
+    }
+  });
+
+  app.delete('/api/chef/deals/:id', requireChefAuth, async (req, res) => {
+    try {
+      const deleted = await deleteDealById(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: 'العرض غير موجود.' });
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({ error: 'تعذر حذف العرض.' });
+    }
+  });
+
+  app.post('/api/chef/deals/clear-archive', requireChefAuth, async (_req, res) => {
+    try {
+      const deletedCount = await clearArchivedDeals();
+      res.json({ ok: true, deletedCount });
+    } catch (err) {
+      res.status(500).json({ error: 'تعذر مسح أرشيف العروض.' });
+    }
+  });
+
   // --- Pure Static HTML5 / CSS3 / Vanilla JS Serving (No Bundler / No Build Step) ---
   const publicDir = path.resolve(__dirname, 'public');
   const storefrontHtml = path.join(publicDir, 'index.html');
@@ -917,11 +1072,16 @@ async function startServer() {
   void whatsappService.initializeIfSavedSession();
   void getInternalCatalog({ fresh: false }).catch(() => {});
 
+  const dealsExpiryTimer = setInterval(() => {
+    void expireOverdueDeals().catch(() => {});
+  }, 30_000);
+
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Halabiya Grill server running at http://0.0.0.0:${PORT}`);
   });
 
   const gracefulShutdown = async () => {
+    clearInterval(dealsExpiryTimer);
     queueWorker.stop();
     await whatsappService.shutdown();
     server.close(() => process.exit(0));

@@ -135,6 +135,10 @@
             <button type="button" class="category-pill" data-tab="settings">
               <span>إعدادات المتجر والكتالوج</span>
             </button>
+            <button type="button" class="category-pill" data-tab="deals">
+              <span>عرض اليوم</span>
+              <span class="pill-count" id="tab-count-deals">0</span>
+            </button>
           </div>
         </div>
       </nav>
@@ -381,6 +385,151 @@
                   </thead>
                   <tbody id="chef-catalog-body"></tbody>
                 </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 5: Daily Deals Management & Archive -->
+        <section id="tab-panel-deals" class="chef-tab-panel hidden">
+          <div class="deals-admin-grid">
+            <!-- Add New Daily Deal Form (All 6 fields strictly required) -->
+            <form id="chef-deal-form" class="chef-panel-card" novalidate>
+              <div class="panel-card-head">
+                <div>
+                  <h2>إضافة عرض اليوم</h2>
+                  <p class="muted-meta">جميع الحقول الستة إلزامية لنشر العرض في الصفحة الرئيسية.</p>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="deal-image-url">1. صورة العرض أو رابط Cloudinary <span class="req">*</span></label>
+                <input
+                  type="url"
+                  id="deal-image-url"
+                  class="form-input"
+                  dir="ltr"
+                  placeholder="https://res.cloudinary.com/... أو ارفع صورة بالأسفل"
+                />
+                <div class="deal-upload-actions">
+                  <label class="btn-secondary-dark deal-upload-btn" for="deal-image-file">
+                    <input type="file" id="deal-image-file" accept="image/*" class="sr-only" />
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="17 8 12 3 7 8"></polyline>
+                      <line x1="12" y1="3" x2="12" y2="15"></line>
+                    </svg>
+                    <span>رفع صورة من الجهاز</span>
+                  </label>
+                  <button type="button" id="deal-image-clear-btn" class="btn-danger-outline hidden">إزالة الصورة</button>
+                </div>
+                <div id="deal-image-preview-wrap" class="deal-image-preview-wrap hidden">
+                  <img id="deal-image-preview-img" src="" alt="معاينة صورة العرض" />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="deal-name">2. اسم العرض <span class="req">*</span></label>
+                <input
+                  type="text"
+                  id="deal-name"
+                  class="form-input"
+                  placeholder="مثال: عرض بروست وكرسبي"
+                  maxlength="120"
+                  required
+                />
+              </div>
+
+              <div class="form-group">
+                <label for="deal-description">3. وصف العرض <span class="req">*</span></label>
+                <textarea
+                  id="deal-description"
+                  class="form-textarea"
+                  rows="3"
+                  placeholder="مثال: وجبة بروست ورك 2 قطعة + رز + 2 استربس + ثومية + بطاطس"
+                  maxlength="500"
+                  required
+                ></textarea>
+              </div>
+
+              <div class="form-row-2">
+                <div class="form-group">
+                  <label for="deal-price">4. سعر العرض (ج.م) <span class="req">*</span></label>
+                  <input
+                    type="number"
+                    id="deal-price"
+                    class="form-input"
+                    min="1"
+                    step="0.5"
+                    dir="ltr"
+                    placeholder="140"
+                    required
+                  />
+                </div>
+                <div class="form-group">
+                  <label for="deal-original-price">5. سعر العرض بدلاً من (ج.م) <span class="req">*</span></label>
+                  <input
+                    type="number"
+                    id="deal-original-price"
+                    class="form-input"
+                    min="1"
+                    step="0.5"
+                    dir="ltr"
+                    placeholder="200"
+                    required
+                  />
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="deal-duration-hours">6. مدة العرض بالساعة <span class="req">*</span></label>
+                <input
+                  type="number"
+                  id="deal-duration-hours"
+                  class="form-input"
+                  min="0.25"
+                  max="720"
+                  step="0.25"
+                  dir="ltr"
+                  placeholder="24"
+                  required
+                />
+                <span class="muted-meta">بعد انتهاء هذه المدة يُحذف العرض تلقائياً من المتجر وينتقل إلى أرشيف العروض.</span>
+              </div>
+
+              <div id="deal-form-error" class="form-error-msg hidden" role="alert"></div>
+
+              <button type="submit" id="chef-deal-submit-btn" class="btn-primary-orange btn-full">
+                نشر عرض اليوم
+              </button>
+            </form>
+
+            <!-- Active Deals & Deals Archive -->
+            <div class="deals-lists-col">
+              <div class="chef-panel-card">
+                <div class="panel-card-head">
+                  <div>
+                    <h2>العروض النشطة حالياً</h2>
+                    <p class="muted-meta">تظهر للعملاء في خانة "عرض اليوم" ويمكن التمرير (Swipe) بينها.</p>
+                  </div>
+                  <span class="status-badge status-finished" id="chef-active-deals-badge">0 نشط</span>
+                </div>
+                <div id="chef-active-deals-empty" class="table-empty-msg">لا توجد عروض نشطة حالياً.</div>
+                <div id="chef-active-deals-list" class="chef-deals-list"></div>
+              </div>
+
+              <div class="chef-panel-card">
+                <div class="panel-card-head">
+                  <div>
+                    <h2>أرشيف العروض</h2>
+                    <p class="muted-meta">العروض التي انتهت مدتها أو تم إنهاؤها يدوياً.</p>
+                  </div>
+                  <button type="button" id="chef-clear-deals-archive-btn" class="btn-danger-outline" disabled>
+                    مسح الأرشيف (<span id="chef-archived-deals-count">0</span>)
+                  </button>
+                </div>
+                <div id="chef-archived-deals-empty" class="table-empty-msg">لا توجد عروض في الأرشيف.</div>
+                <div id="chef-archived-deals-list" class="chef-deals-list"></div>
               </div>
             </div>
           </div>

@@ -30,6 +30,8 @@ const state = {
   },
   categories: [],
   products: [],
+  deals: [],
+  activeDealIndex: 0,
   activeCategory: 'All',
   searchQuery: '',
   cart: loadCart(),
@@ -282,6 +284,377 @@ async function fetchCatalog({ fresh = false } = {}) {
     renderProductsGrid();
     syncProductFromPath();
   }
+}
+
+// =========================================================
+// DAILY DEALS ("عرض اليوم") CAROUSEL
+// =========================================================
+function getActiveValidDeals() {
+  const now = Date.now();
+  return (Array.isArray(state.deals) ? state.deals : []).filter((d) => {
+    if (!d || d.isArchived) return false;
+    const exp = Date.parse(d.expiresAt);
+    return Number.isFinite(exp) && exp > now;
+  });
+}
+
+async function fetchDeals() {
+  try {
+    const res = await fetch(apiUrl('/api/deals'), { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    state.deals = Array.isArray(data.deals) ? data.deals : [];
+    renderDailyDeals();
+  } catch {
+    // Ignore transient errors while fetching deals
+  }
+}
+
+let renderedDealsKey = '';
+
+function getDealsBasePercent(index, isRtl) {
+  return isRtl ? index * 100 : -index * 100;
+}
+
+function applyDealsTrackTransform(index, dragOffsetPx = 0, animate = true) {
+  const track = document.getElementById('daily-deals-track');
+  if (!track) return;
+  const isRtl = getComputedStyle(track).direction === 'rtl';
+  const basePct = getDealsBasePercent(index, isRtl);
+  if (animate && track.classList.contains('no-transition')) {
+    track.classList.remove('no-transition');
+    void track.offsetWidth;
+  } else {
+    track.classList.toggle('no-transition', !animate);
+  }
+  track.style.transform =
+    dragOffsetPx === 0
+      ? `translate3d(${basePct}%, 0, 0)`
+      : `translate3d(calc(${basePct}% + ${dragOffsetPx}px), 0, 0)`;
+}
+
+function updateDailyDealsDots(activeIdx, count) {
+  const dotsWrap = document.getElementById('daily-deals-dots');
+  if (!dotsWrap) return;
+  const dots = dotsWrap.querySelectorAll('.daily-deal-dot');
+  dots.forEach((dot, idx) => {
+    const active = idx === activeIdx;
+    dot.classList.toggle('active', active);
+    dot.setAttribute('aria-current', active ? 'true' : 'false');
+  });
+  state.activeDealIndex = Math.max(0, Math.min(activeIdx, Math.max(0, count - 1)));
+}
+
+function scrollToDealSlide(index, { animate = true } = {}) {
+  const track = document.getElementById('daily-deals-track');
+  if (!track || track.children.length === 0) return;
+  const count = track.children.length;
+  const wrapped = ((index % count) + count) % count;
+  updateDailyDealsDots(wrapped, count);
+  applyDealsTrackTransform(wrapped, 0, animate);
+}
+
+function addDealToCart(deal) {
+  addToCart(
+    {
+      id: deal.id,
+      slug: deal.id,
+      name: deal.name,
+      category: 'عرض اليوم',
+      description: deal.description,
+      price: Number(deal.price),
+      primaryImage: deal.imageUrl || '',
+      images: deal.imageUrl ? [deal.imageUrl] : [],
+    },
+    1
+  );
+}
+
+function renderDailyDeals() {
+  const section = document.getElementById('daily-deals-section');
+  const track = document.getElementById('daily-deals-track');
+  const dotsWrap = document.getElementById('daily-deals-dots');
+  const controls = document.getElementById('daily-deals-controls');
+  const countLabel = document.getElementById('daily-deals-count-label');
+  if (!section || !track || !dotsWrap) return;
+
+  const activeDeals = getActiveValidDeals();
+  const nextKey = activeDeals
+    .map((d) => `${d.id}:${d.expiresAt}:${d.price}:${d.originalPrice}:${d.name}`)
+    .join('|');
+
+  if (activeDeals.length === 0) {
+    renderedDealsKey = '';
+    section.classList.add('hidden');
+    track.innerHTML = '';
+    track.style.transform = '';
+    dotsWrap.innerHTML = '';
+    dotsWrap.classList.add('hidden');
+    if (controls) controls.classList.add('hidden');
+    state.activeDealIndex = 0;
+    return;
+  }
+
+  // Avoid disrupting an ongoing swipe or active slide during 15s background polling
+  if (nextKey === renderedDealsKey && track.children.length === activeDeals.length) {
+    return;
+  }
+  renderedDealsKey = nextKey;
+
+  section.classList.remove('hidden');
+  if (countLabel) {
+    countLabel.textContent =
+      activeDeals.length === 1 ? 'عرض خاص' : `${activeDeals.length} عروض`;
+  }
+
+  const hasMultiple = activeDeals.length > 1;
+  if (controls) controls.classList.toggle('hidden', !hasMultiple);
+  dotsWrap.classList.toggle('hidden', !hasMultiple);
+
+  const preservedIdx = Math.min(state.activeDealIndex || 0, activeDeals.length - 1);
+  track.innerHTML = '';
+  dotsWrap.innerHTML = '';
+
+  activeDeals.forEach((deal, idx) => {
+    const card = document.createElement('article');
+    card.className = 'daily-deal-card';
+
+    const content = document.createElement('div');
+    content.className = 'daily-deal-content';
+
+    const copy = document.createElement('div');
+    copy.className = 'daily-deal-copy';
+
+    const title = document.createElement('h3');
+    title.className = 'daily-deal-title';
+    title.textContent = deal.name;
+
+    const desc = document.createElement('p');
+    desc.className = 'daily-deal-desc';
+    desc.textContent = deal.description;
+
+    copy.append(title, desc);
+
+    const bottom = document.createElement('div');
+    bottom.className = 'daily-deal-bottom';
+
+    const prices = document.createElement('div');
+    prices.className = 'daily-deal-prices';
+
+    const origBadge = document.createElement('span');
+    origBadge.className = 'daily-deal-original-price';
+    origBadge.append('بدلاً من ');
+    const origStrike = document.createElement('span');
+    origStrike.className = 'daily-deal-original-strike';
+    origStrike.textContent = formatPrice(deal.originalPrice);
+    origBadge.appendChild(origStrike);
+
+    const priceEl = document.createElement('strong');
+    priceEl.className = 'daily-deal-price';
+    priceEl.textContent = formatPrice(deal.price);
+
+    prices.append(origBadge, priceEl);
+
+    const ctaBtn = document.createElement('button');
+    ctaBtn.type = 'button';
+    ctaBtn.className = 'daily-deal-cta';
+    ctaBtn.innerHTML =
+      '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path><line x1="3" y1="6" x2="21" y2="6"></line><path d="M16 10a4 4 0 0 1-8 0"></path></svg>';
+    const ctaText = document.createElement('span');
+    ctaText.textContent = 'اطلب العرض';
+    ctaBtn.appendChild(ctaText);
+    ctaBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      addDealToCart(deal);
+      openCartDrawer('checkout');
+    });
+
+    bottom.append(prices, ctaBtn);
+    content.append(copy, bottom);
+
+    const media = document.createElement('div');
+    media.className = 'daily-deal-media';
+    const img = document.createElement('img');
+    img.className = 'daily-deal-img';
+    img.src = deal.imageUrl || BRAND_LOGO_URL;
+    img.alt = deal.name;
+    img.referrerPolicy = 'no-referrer';
+    img.draggable = false;
+    img.onerror = () => {
+      img.src = BRAND_LOGO_URL;
+    };
+    media.appendChild(img);
+
+    card.append(content, media);
+    track.appendChild(card);
+
+    if (hasMultiple) {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = `daily-deal-dot ${idx === preservedIdx ? 'active' : ''}`;
+      dot.setAttribute('aria-label', `عرض ${idx + 1}`);
+      dot.addEventListener('click', () => scrollToDealSlide(idx));
+      dotsWrap.appendChild(dot);
+    }
+  });
+
+  state.activeDealIndex = preservedIdx;
+  if (hasMultiple) {
+    updateDailyDealsDots(preservedIdx, activeDeals.length);
+  }
+  applyDealsTrackTransform(preservedIdx, 0, false);
+}
+
+function initDailyDealsCarouselControls() {
+  const viewport = document.getElementById('daily-deals-viewport');
+  const track = document.getElementById('daily-deals-track');
+  const prevBtn = document.getElementById('daily-deals-prev');
+  const nextBtn = document.getElementById('daily-deals-next');
+  if (!viewport || !track) return;
+
+  if (prevBtn) {
+    prevBtn.addEventListener('click', () => {
+      scrollToDealSlide(state.activeDealIndex - 1);
+    });
+  }
+  if (nextBtn) {
+    nextBtn.addEventListener('click', () => {
+      scrollToDealSlide(state.activeDealIndex + 1);
+    });
+  }
+
+  let pointerActive = false;
+  let pointerId = null;
+  let axisLocked = null; // 'x' | 'y' | null
+  let startX = 0;
+  let startY = 0;
+  let currentDx = 0;
+  let startTime = 0;
+  let rafId = null;
+
+  const scheduleDragDraw = () => {
+    if (rafId !== null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (!pointerActive || axisLocked !== 'x') return;
+      const count = track.children.length;
+      const isRtl = getComputedStyle(track).direction === 'rtl';
+      const idx = state.activeDealIndex;
+
+      // Rubber-band resistance when pulling past the first or last slide edge
+      const pullingPastStart = idx === 0 && (isRtl ? currentDx < 0 : currentDx > 0);
+      const pullingPastEnd = idx === count - 1 && (isRtl ? currentDx > 0 : currentDx < 0);
+      const dampedDx = pullingPastStart || pullingPastEnd ? currentDx * 0.28 : currentDx;
+
+      applyDealsTrackTransform(idx, dampedDx, false);
+    });
+  };
+
+  const finishDrag = (cancelled = false) => {
+    if (!pointerActive) return;
+    pointerActive = false;
+    pointerId = null;
+    viewport.classList.remove('is-dragging');
+    if (rafId !== null) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+
+    const wasHorizontal = axisLocked === 'x';
+    axisLocked = null;
+
+    if (!wasHorizontal) return;
+
+    const count = track.children.length;
+    if (count <= 1 || cancelled) {
+      scrollToDealSlide(state.activeDealIndex, { animate: true });
+      return;
+    }
+
+    const elapsedMs = Math.max(16, performance.now() - startTime);
+    const velocity = currentDx / elapsedMs; // px/ms
+    const width = viewport.clientWidth || 320;
+    const thresholdPx = Math.min(90, width * 0.16);
+    const isFlick = Math.abs(velocity) > 0.32 && Math.abs(currentDx) > 18;
+    const isRtl = getComputedStyle(track).direction === 'rtl';
+
+    let targetIdx = state.activeDealIndex;
+    if (Math.abs(currentDx) >= thresholdPx || isFlick) {
+      const step = isRtl ? (currentDx > 0 ? 1 : -1) : currentDx < 0 ? 1 : -1;
+      targetIdx = Math.max(0, Math.min(count - 1, state.activeDealIndex + step));
+    }
+
+    requestAnimationFrame(() => {
+      scrollToDealSlide(targetIdx, { animate: true });
+    });
+  };
+
+  viewport.addEventListener('pointerdown', (e) => {
+    if (track.children.length <= 1) return;
+    if (e.button !== 0 && e.pointerType === 'mouse') return;
+    if (e.target.closest('button, a')) return;
+
+    pointerActive = true;
+    pointerId = e.pointerId;
+    axisLocked = e.pointerType === 'mouse' ? 'x' : null;
+    startX = e.clientX;
+    startY = e.clientY;
+    currentDx = 0;
+    startTime = performance.now();
+
+    if (axisLocked === 'x') {
+      viewport.classList.add('is-dragging');
+      try {
+        viewport.setPointerCapture(pointerId);
+      } catch {
+        // Ignore capture issues
+      }
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!pointerActive || e.pointerId !== pointerId) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+
+    if (axisLocked === null) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (Math.abs(dy) > Math.abs(dx)) {
+        axisLocked = 'y';
+        finishDrag(true);
+        return;
+      }
+      axisLocked = 'x';
+      viewport.classList.add('is-dragging');
+      try {
+        viewport.setPointerCapture(pointerId);
+      } catch {
+        // Ignore capture issues
+      }
+    }
+
+    if (axisLocked === 'x') {
+      currentDx = dx;
+      scheduleDragDraw();
+    }
+  });
+
+  window.addEventListener('pointerup', (e) => {
+    if (!pointerActive || e.pointerId !== pointerId) return;
+    try {
+      if (viewport.hasPointerCapture(pointerId)) {
+        viewport.releasePointerCapture(pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
+    finishDrag(false);
+  });
+
+  window.addEventListener('pointercancel', (e) => {
+    if (!pointerActive || e.pointerId !== pointerId) return;
+    finishDrag(true);
+  });
 }
 
 function getFilteredProducts() {
@@ -1558,6 +1931,7 @@ function bindEvents() {
   // Immediate refresh when user returns to tab/window
   window.addEventListener('focus', () => {
     fetchSettings();
+    fetchDeals();
     const ordersModal = document.getElementById('orders-modal');
     if (ordersModal && !ordersModal.classList.contains('hidden')) {
       fetchMyOrders();
@@ -1566,6 +1940,7 @@ function bindEvents() {
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       fetchSettings();
+      fetchDeals();
       const ordersModal = document.getElementById('orders-modal');
       if (ordersModal && !ordersModal.classList.contains('hidden')) {
         fetchMyOrders();
@@ -1575,12 +1950,19 @@ function bindEvents() {
 
   // BroadcastChannel updates
   if (ordersChannel) {
-    ordersChannel.onmessage = () => {
+    ordersChannel.onmessage = (event) => {
+      const msgType = event?.data?.type;
+      if (msgType === 'DEALS_UPDATED') {
+        fetchDeals();
+        return;
+      }
       fetchMyOrders();
       fetchSettings();
+      fetchDeals();
     };
   }
 
+  initDailyDealsCarouselControls();
   initDesignerCreditWidget();
   initPWAInstallAndOffline();
 }
@@ -1849,11 +2231,14 @@ function initDesignerCreditWidget() {
 async function init() {
   updateCartBadge();
   bindEvents();
-  await Promise.all([fetchSettings(), fetchCatalog()]);
+  await Promise.all([fetchSettings(), fetchCatalog(), fetchDeals()]);
 
   setInterval(() => {
+    // Also prune locally expired deals even if offline/idle
+    renderDailyDeals();
     if (document.visibilityState === 'visible') {
       fetchSettings();
+      fetchDeals();
     }
   }, 15000);
 
