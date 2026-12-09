@@ -310,13 +310,24 @@
                 <span id="settings-live-badge" class="status-badge status-finished">المتجر مفتوح</span>
               </div>
 
-              <div class="toggle-row">
+              <div id="manual-open-toggle-row" class="toggle-row">
                 <div>
                   <strong>حالة استقبال الطلبات</strong>
-                  <p class="muted-meta">عند الإغلاق يتم إخفاء المنتجات وتعطيل الدفع لدى العملاء ومسح الأرشيف تلقائياً لبداية يوم جديد.</p>
+                  <p id="manual-open-note" class="muted-meta">عند الإغلاق يتم إخفاء المنتجات وتعطيل الدفع لدى العملاء ومسح الأرشيف تلقائياً لبداية يوم جديد.</p>
                 </div>
                 <label class="switch-control">
                   <input type="checkbox" id="set-is-open" checked />
+                  <span class="switch-slider"></span>
+                </label>
+              </div>
+
+              <div id="auto-schedule-toggle-row" class="toggle-row">
+                <div>
+                  <strong>التشغيل والإغلاق التلقائي حسب ساعات العمل</strong>
+                  <p id="auto-schedule-status-note" class="muted-meta">عند التفعيل يفتح المتجر ويغلق يومياً من تلقاء نفسه وفق وقت الفتح والإغلاق والتوقيت المعتمد.</p>
+                </div>
+                <label class="switch-control">
+                  <input type="checkbox" id="set-auto-schedule" />
                   <span class="switch-slider"></span>
                 </label>
               </div>
@@ -328,7 +339,46 @@
                 </div>
                 <div class="form-group">
                   <label for="set-close-time">وقت الإغلاق</label>
-                  <input type="text" id="set-close-time" class="form-input" placeholder="02:00 ص" />
+                  <input type="text" id="set-close-time" class="form-input" placeholder="04:00 ص" />
+                </div>
+              </div>
+
+              <div class="timezone-selector-card">
+                <button
+                  type="button"
+                  id="toggle-timezone-picker-btn"
+                  class="timezone-trigger-btn"
+                  aria-expanded="false"
+                  aria-controls="timezone-picker-panel"
+                >
+                  <span class="timezone-trigger-main">
+                    <svg class="timezone-trigger-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <polyline points="12 6 12 12 16 14"></polyline>
+                    </svg>
+                    <span class="timezone-trigger-text">
+                      <strong>تحديد التوقيت المعتمد للموقع</strong>
+                      <span id="timezone-selected-summary" class="muted-meta">مصر · القاهرة</span>
+                    </span>
+                  </span>
+                  <span class="timezone-trigger-side">
+                    <span id="timezone-live-clock" class="timezone-clock-pill" dir="ltr">--:--</span>
+                    <span id="timezone-chevron" class="timezone-chevron" aria-hidden="true">▾</span>
+                  </span>
+                </button>
+
+                <div id="timezone-picker-panel" class="timezone-picker-panel hidden">
+                  <div class="form-row-2">
+                    <div class="form-group">
+                      <label for="set-schedule-country">1- اختيار الدولة</label>
+                      <select id="set-schedule-country" class="form-select"></select>
+                    </div>
+                    <div class="form-group">
+                      <label id="set-schedule-city-label" for="set-schedule-city">2- اختيار المحافظة</label>
+                      <select id="set-schedule-city" class="form-select"></select>
+                    </div>
+                  </div>
+                  <p id="timezone-panel-hint" class="muted-meta timezone-panel-hint"></p>
                 </div>
               </div>
 

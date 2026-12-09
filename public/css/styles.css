@@ -1226,7 +1226,8 @@ a {
 }
 
 .form-input,
-.form-textarea {
+.form-textarea,
+.form-select {
   width: 100%;
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
@@ -1238,7 +1239,8 @@ a {
 }
 
 .form-input:focus,
-.form-textarea:focus {
+.form-textarea:focus,
+.form-select:focus {
   outline: none;
   border-color: var(--accent-orange);
 }
@@ -4107,4 +4109,119 @@ a {
     height: 150px;
   }
 }
+
+/* =========================================================
+   AUTO SCHEDULE & TWO-PART TIMEZONE SELECTOR (CHEF SETTINGS)
+   ========================================================= */
+.toggle-row.is-locked {
+  opacity: 0.68;
+}
+
+.toggle-row.is-locked .switch-slider {
+  cursor: not-allowed;
+}
+
+.timezone-selector-card {
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  margin-bottom: 16px;
+  overflow: hidden;
+}
+
+.timezone-trigger-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.timezone-trigger-btn:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.timezone-trigger-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.timezone-trigger-icon {
+  color: var(--accent-orange);
+  flex-shrink: 0;
+}
+
+.timezone-trigger-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.timezone-trigger-text strong {
+  font-size: 0.92rem;
+  font-weight: 800;
+}
+
+.timezone-trigger-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.timezone-clock-pill {
+  background: rgba(242, 101, 34, 0.14);
+  border: 1px solid rgba(242, 101, 34, 0.35);
+  color: #fdba74;
+  border-radius: var(--radius-sm);
+  padding: 4px 8px;
+  font-size: 0.78rem;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.timezone-chevron {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  transition: transform 0.2s ease;
+}
+
+.timezone-trigger-btn[aria-expanded='true'] .timezone-chevron {
+  transform: rotate(180deg);
+}
+
+.timezone-picker-panel {
+  border-top: 1px solid var(--border-subtle);
+  padding: 14px;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.timezone-picker-panel .form-group {
+  margin-bottom: 10px;
+}
+
+.timezone-panel-hint {
+  margin: 0;
+  font-size: 0.78rem;
+}
+
+@media (max-width: 560px) {
+  .timezone-trigger-btn {
+    flex-wrap: wrap;
+  }
+  .timezone-picker-panel .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
 

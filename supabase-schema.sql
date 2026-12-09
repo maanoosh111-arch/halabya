@@ -10,13 +10,21 @@ create table if not exists store_settings (
   delivery_fee numeric not null default 25,
   transfer_number text not null default '0123456789',
   support_number text not null default '0 12 3456789',
+  auto_schedule_enabled boolean not null default false,
+  schedule_country text not null default 'مصر',
+  schedule_city text not null default 'القاهرة',
+  schedule_timezone text not null default 'Africa/Cairo',
   profit_reset_at timestamptz null,
   admin_pin_hash text null,
   updated_at timestamptz not null default now()
 );
 
 alter table public.store_settings
-  add column if not exists support_number text not null default '0 12 3456789';
+  add column if not exists support_number text not null default '0 12 3456789',
+  add column if not exists auto_schedule_enabled boolean not null default false,
+  add column if not exists schedule_country text not null default 'مصر',
+  add column if not exists schedule_city text not null default 'القاهرة',
+  add column if not exists schedule_timezone text not null default 'Africa/Cairo';
 
 create table if not exists orders (
   id text primary key,

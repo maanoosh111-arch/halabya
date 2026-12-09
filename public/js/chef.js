@@ -1,4 +1,11 @@
 import { apiUrl } from '/js/config.js';
+import {
+  COUNTRY_TIMEZONES,
+  DEFAULT_SCHEDULE_LOCATION,
+  getCountryEntry,
+  findRegion,
+  formatNowInTimezone,
+} from '/js/timezones.js';
 
 const BRAND_LOGO_URL =
   'https://res.cloudinary.com/h74mxqsb/image/upload/v1795436487/95198036-2120-422b-af14-18355e8b50d3-Photoroom_hnnnve.png';
@@ -22,6 +29,9 @@ const state = {
   initialOrdersLoaded: false,
   settings: null,
   settingsDirty: false,
+  selectedScheduleCountry: DEFAULT_SCHEDULE_LOCATION.country,
+  selectedScheduleCity: DEFAULT_SCHEDULE_LOCATION.city,
+  selectedScheduleTimezone: DEFAULT_SCHEDULE_LOCATION.timezone,
   catalog: [],
   deals: { active: [], archived: [] },
   dealImageDataUrl: '',
@@ -1161,6 +1171,84 @@ function renderAnalytics(data) {
 // =========================================================
 // TAB 4: STORE SETTINGS & CATALOG PREVIEW
 // =========================================================
+function updateTimezoneSummaryUI() {
+  const summaryEl = document.getElementById('timezone-selected-summary');
+  const clockEl = document.getElementById('timezone-live-clock');
+  const hintEl = document.getElementById('timezone-panel-hint');
+  const liveClock = formatNowInTimezone(state.selectedScheduleTimezone) || '--:--';
+
+  if (summaryEl) {
+    summaryEl.textContent = `${state.selectedScheduleCountry} · ${state.selectedScheduleCity}`;
+  }
+  if (clockEl) {
+    clockEl.textContent = liveClock;
+  }
+  if (hintEl) {
+    hintEl.textContent = `المنطقة الزمنية المعتمدة: ${state.selectedScheduleTimezone} (الوقت الآن: ${liveClock})`;
+  }
+}
+
+function populateCountrySelect(selectedCountry) {
+  const countrySelect = document.getElementById('set-schedule-country');
+  if (!countrySelect) return;
+  const targetCountry = getCountryEntry(selectedCountry).country;
+  countrySelect.innerHTML = '';
+  for (const entry of COUNTRY_TIMEZONES) {
+    const opt = document.createElement('option');
+    opt.value = entry.country;
+    opt.textContent = entry.country;
+    if (entry.country === targetCountry) opt.selected = true;
+    countrySelect.appendChild(opt);
+  }
+  state.selectedScheduleCountry = targetCountry;
+}
+
+function populateCitySelect(countryName, selectedCity) {
+  const citySelect = document.getElementById('set-schedule-city');
+  const cityLabel = document.getElementById('set-schedule-city-label');
+  const entry = getCountryEntry(countryName);
+  const resolved = findRegion(entry.country, selectedCity);
+
+  if (cityLabel) {
+    cityLabel.textContent = `2- اختيار ${entry.subdivisionLabel || 'المحافظة / المدينة'}`;
+  }
+
+  if (citySelect) {
+    citySelect.innerHTML = '';
+    for (const region of entry.regions) {
+      const opt = document.createElement('option');
+      opt.value = region.name;
+      opt.textContent = region.name;
+      if (region.name === resolved.city) opt.selected = true;
+      citySelect.appendChild(opt);
+    }
+  }
+
+  state.selectedScheduleCountry = resolved.country;
+  state.selectedScheduleCity = resolved.city;
+  state.selectedScheduleTimezone = resolved.timezone;
+  updateTimezoneSummaryUI();
+}
+
+function updateAutoScheduleToggleUI() {
+  const autoCheckbox = document.getElementById('set-auto-schedule');
+  const isOpenCheckbox = document.getElementById('set-is-open');
+  const manualRow = document.getElementById('manual-open-toggle-row');
+  const manualNote = document.getElementById('manual-open-note');
+  if (!autoCheckbox || !isOpenCheckbox) return;
+
+  const isAuto = Boolean(autoCheckbox.checked);
+  isOpenCheckbox.disabled = isAuto;
+  if (manualRow) {
+    manualRow.classList.toggle('is-locked', isAuto);
+  }
+  if (manualNote) {
+    manualNote.textContent = isAuto
+      ? 'مُدار تلقائياً الآن: يفتح المتجر ويغلق يومياً حسب وقت الفتح والإغلاق والتوقيت المعتمد عند الحفظ.'
+      : 'عند الإغلاق يتم إخفاء المنتجات وتعطيل الدفع لدى العملاء ومسح الأرشيف تلقائياً لبداية يوم جديد.';
+  }
+}
+
 function syncSettingsUI() {
   if (!state.settings) return;
   const s = state.settings;
@@ -1177,21 +1265,38 @@ function syncSettingsUI() {
   if (state.settingsDirty) return;
 
   document.getElementById('set-is-open').checked = Boolean(s.isOpen);
+  const autoToggle = document.getElementById('set-auto-schedule');
+  if (autoToggle) {
+    autoToggle.checked = Boolean(s.autoScheduleEnabled);
+  }
   document.getElementById('set-open-time').value = s.openTime || '11:00 ص';
   document.getElementById('set-close-time').value = s.closeTime || '02:00 ص';
   document.getElementById('set-delivery-fee').value = String(s.deliveryFee ?? 25);
   document.getElementById('set-transfer-number').value = s.transferNumber || '0123456789';
   document.getElementById('set-support-number').value = s.supportNumber || '0 12 3456789';
   document.getElementById('set-customer-note').value = s.customerNote || '';
+
+  const resolvedLoc = findRegion(
+    s.scheduleCountry || DEFAULT_SCHEDULE_LOCATION.country,
+    s.scheduleCity || DEFAULT_SCHEDULE_LOCATION.city
+  );
+  populateCountrySelect(resolvedLoc.country);
+  populateCitySelect(resolvedLoc.country, resolvedLoc.city);
+  updateAutoScheduleToggleUI();
 }
 
 async function handleSaveSettings(e) {
   e.preventDefault();
   const saveBtn = document.getElementById('save-settings-btn');
+  const autoToggle = document.getElementById('set-auto-schedule');
   const payload = {
     isOpen: document.getElementById('set-is-open').checked,
+    autoScheduleEnabled: autoToggle ? Boolean(autoToggle.checked) : false,
     openTime: document.getElementById('set-open-time').value.trim(),
     closeTime: document.getElementById('set-close-time').value.trim(),
+    scheduleCountry: state.selectedScheduleCountry,
+    scheduleCity: state.selectedScheduleCity,
+    scheduleTimezone: state.selectedScheduleTimezone,
     deliveryFee: Number(document.getElementById('set-delivery-fee').value || 0),
     transferNumber: document.getElementById('set-transfer-number').value.trim(),
     supportNumber: document.getElementById('set-support-number').value.trim(),
@@ -1821,8 +1926,11 @@ function bindEvents() {
   const settingsForm = document.getElementById('chef-settings-form');
   [
     'set-is-open',
+    'set-auto-schedule',
     'set-open-time',
     'set-close-time',
+    'set-schedule-country',
+    'set-schedule-city',
     'set-delivery-fee',
     'set-transfer-number',
     'set-support-number',
@@ -1837,6 +1945,46 @@ function bindEvents() {
       state.settingsDirty = true;
     });
   });
+
+  const autoScheduleEl = document.getElementById('set-auto-schedule');
+  if (autoScheduleEl) {
+    autoScheduleEl.addEventListener('change', () => {
+      updateAutoScheduleToggleUI();
+    });
+  }
+
+  const tzToggleBtn = document.getElementById('toggle-timezone-picker-btn');
+  const tzPanel = document.getElementById('timezone-picker-panel');
+  if (tzToggleBtn && tzPanel) {
+    tzToggleBtn.addEventListener('click', () => {
+      const willOpen = tzPanel.classList.contains('hidden');
+      tzPanel.classList.toggle('hidden', !willOpen);
+      tzToggleBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+  }
+
+  const countrySelectEl = document.getElementById('set-schedule-country');
+  if (countrySelectEl) {
+    countrySelectEl.addEventListener('change', (e) => {
+      populateCitySelect(e.target.value, '');
+    });
+  }
+
+  const citySelectEl = document.getElementById('set-schedule-city');
+  if (citySelectEl) {
+    citySelectEl.addEventListener('change', (e) => {
+      const resolved = findRegion(state.selectedScheduleCountry, e.target.value);
+      state.selectedScheduleCountry = resolved.country;
+      state.selectedScheduleCity = resolved.city;
+      state.selectedScheduleTimezone = resolved.timezone;
+      updateTimezoneSummaryUI();
+    });
+  }
+
+  populateCountrySelect(state.selectedScheduleCountry);
+  populateCitySelect(state.selectedScheduleCountry, state.selectedScheduleCity);
+  setInterval(updateTimezoneSummaryUI, 15_000);
+
   settingsForm.addEventListener('submit', handleSaveSettings);
 
   document.getElementById('chef-refresh-sheets-btn').addEventListener('click', () => {

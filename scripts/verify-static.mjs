@@ -6,6 +6,7 @@ const requiredFiles = [
   'public/887med-link999/index.html',
   'public/css/styles.css',
   'public/js/config.js',
+  'public/js/timezones.js',
   'public/js/storefront.js',
   'public/js/chef.js',
   'public/js/med-link.js',

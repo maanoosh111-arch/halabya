@@ -38,6 +38,50 @@ import {
   retryOrderManually,
 } from './lib/medlink/store.js';
 import { whatsappService } from './lib/medlink/whatsapp.js';
+import { evaluateSchedule, parseTimeToMinutes } from './lib/schedule.js';
+import {
+  findRegion,
+  isValidIanaTimezone,
+  DEFAULT_SCHEDULE_LOCATION,
+} from './public/js/timezones.js';
+
+let scheduleReconcileInFlight = null;
+
+async function reconcileStoreSchedule() {
+  if (scheduleReconcileInFlight) {
+    return scheduleReconcileInFlight;
+  }
+  scheduleReconcileInFlight = (async () => {
+    try {
+      const settings = await getSettings();
+      if (!settings.autoScheduleEnabled) {
+        return settings;
+      }
+      const evaluation = evaluateSchedule(settings, new Date());
+      if (!evaluation.valid) {
+        return settings;
+      }
+      if (Boolean(settings.isOpen) !== evaluation.isOpen) {
+        const updated = await updateSettings({ isOpen: evaluation.isOpen });
+        if (!evaluation.isOpen) {
+          const allOrders = await listAllOrdersInternal();
+          const archivedIds = allOrders.filter((o) => o.isArchived).map((o) => o.id);
+          if (archivedIds.length > 0) {
+            await softDeleteArchivedOrders(archivedIds);
+          }
+        }
+        console.log(
+          `[schedule] Auto-${evaluation.isOpen ? 'opened' : 'closed'} store (${settings.openTime} -> ${settings.closeTime}, ${evaluation.timezone}).`
+        );
+        return updated;
+      }
+      return settings;
+    } finally {
+      scheduleReconcileInFlight = null;
+    }
+  })();
+  return scheduleReconcileInFlight;
+}
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -302,6 +346,7 @@ async function startServer() {
 
   app.get('/api/settings', async (_req, res) => {
     try {
+      await reconcileStoreSchedule();
       const settings = await getPublicSettings();
       res.json(settings);
     } catch (err) {
@@ -350,6 +395,7 @@ async function startServer() {
 
   app.post('/api/orders', async (req, res) => {
     try {
+      await reconcileStoreSchedule();
       const settings = await getPublicSettings();
       if (!settings.isOpen) {
         return res.status(403).json({
@@ -580,6 +626,7 @@ async function startServer() {
   // --- Protected Chef / Admin API Endpoints ---
   app.get('/api/chef/orders', requireChefAuth, async (_req, res) => {
     try {
+      await reconcileStoreSchedule();
       const [orders, settings] = await Promise.all([
         listAllOrdersInternal(),
         getSettings(),
@@ -834,6 +881,7 @@ async function startServer() {
 
   app.get('/api/chef/settings', requireChefAuth, async (_req, res) => {
     try {
+      await reconcileStoreSchedule();
       const settings = await getSettings();
       const { adminPinHash, ...safeSettings } = settings;
       res.json({ settings: safeSettings });
@@ -852,6 +900,10 @@ async function startServer() {
         deliveryFee,
         transferNumber,
         supportNumber,
+        autoScheduleEnabled,
+        scheduleCountry,
+        scheduleCity,
+        scheduleTimezone,
       } = req.body || {};
 
       const parsedFee = Number(deliveryFee);
@@ -869,16 +921,48 @@ async function startServer() {
         return res.status(400).json({ error: 'يرجى إدخال رقم خدمة العملاء والشكاوى بشكل صحيح.' });
       }
 
-      const nextIsOpen = Boolean(isOpen);
+      const cleanOpenTime = String(openTime || '11:00 ص').trim();
+      const cleanCloseTime = String(closeTime || '02:00 ص').trim();
+      const nextAutoSchedule = Boolean(autoScheduleEnabled);
+
+      const resolvedLoc = findRegion(
+        scheduleCountry || DEFAULT_SCHEDULE_LOCATION.country,
+        scheduleCity || DEFAULT_SCHEDULE_LOCATION.city
+      );
+      const resolvedTimezone = isValidIanaTimezone(scheduleTimezone)
+        ? String(scheduleTimezone).trim()
+        : resolvedLoc.timezone;
+
+      let nextIsOpen = Boolean(isOpen);
+      if (nextAutoSchedule) {
+        if (parseTimeToMinutes(cleanOpenTime) === null || parseTimeToMinutes(cleanCloseTime) === null) {
+          return res.status(400).json({
+            error: 'صيغة وقت الفتح أو الإغلاق غير صحيحة. مثال: 11:00 ص و 04:00 ص.',
+          });
+        }
+        const evalResult = evaluateSchedule({
+          openTime: cleanOpenTime,
+          closeTime: cleanCloseTime,
+          scheduleTimezone: resolvedTimezone,
+          isOpen: nextIsOpen,
+        });
+        if (evalResult.valid) {
+          nextIsOpen = evalResult.isOpen;
+        }
+      }
 
       const updated = await updateSettings({
         isOpen: nextIsOpen,
-        openTime: String(openTime || '11:00 ص').trim(),
-        closeTime: String(closeTime || '02:00 ص').trim(),
+        openTime: cleanOpenTime,
+        closeTime: cleanCloseTime,
         customerNote: String(customerNote || '').trim(),
         deliveryFee: Math.round(parsedFee * 100) / 100,
         transferNumber: cleanTransfer,
         supportNumber: cleanSupport,
+        autoScheduleEnabled: nextAutoSchedule,
+        scheduleCountry: resolvedLoc.country,
+        scheduleCity: resolvedLoc.city,
+        scheduleTimezone: resolvedTimezone,
       });
 
       let clearedArchiveCount = 0;
@@ -1071,10 +1155,15 @@ async function startServer() {
   queueWorker.start();
   void whatsappService.initializeIfSavedSession();
   void getInternalCatalog({ fresh: false }).catch(() => {});
+  void reconcileStoreSchedule().catch(() => {});
 
   const dealsExpiryTimer = setInterval(() => {
     void expireOverdueDeals().catch(() => {});
   }, 30_000);
+
+  const scheduleCheckTimer = setInterval(() => {
+    void reconcileStoreSchedule().catch(() => {});
+  }, 15_000);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Halabiya Grill server running at http://0.0.0.0:${PORT}`);
@@ -1082,6 +1171,7 @@ async function startServer() {
 
   const gracefulShutdown = async () => {
     clearInterval(dealsExpiryTimer);
+    clearInterval(scheduleCheckTimer);
     queueWorker.stop();
     await whatsappService.shutdown();
     server.close(() => process.exit(0));
