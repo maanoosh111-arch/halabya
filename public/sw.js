@@ -1,7 +1,8 @@
-const CACHE_NAME = 'halabiya-pwa-v4';
+const CACHE_NAME = 'halabiya-pwa-v5';
 const CORE_SHELL_ASSETS = [
   '/',
   '/css/styles.css',
+  '/js/pwa-early.js',
   '/js/config.js',
   '/js/storefront.js',
   '/manifest.webmanifest',

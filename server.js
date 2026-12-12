@@ -268,26 +268,119 @@ function toChefOrderSummary(order) {
   };
 }
 
+const CHEF_AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
+const CHEF_AUTH_MAX_ATTEMPTS = 12;
+const chefAuthFailures = new Map();
+
+function getClientIp(req) {
+  return String(req.ip || req.socket?.remoteAddress || 'unknown');
+}
+
+function isChefAuthRateLimited(req) {
+  const ip = getClientIp(req);
+  const entry = chefAuthFailures.get(ip);
+  if (!entry) return false;
+  if (Date.now() > entry.resetAt) {
+    chefAuthFailures.delete(ip);
+    return false;
+  }
+  return entry.count >= CHEF_AUTH_MAX_ATTEMPTS;
+}
+
+function recordChefAuthFailure(req) {
+  const ip = getClientIp(req);
+  const now = Date.now();
+  const entry = chefAuthFailures.get(ip);
+  if (!entry || now > entry.resetAt) {
+    chefAuthFailures.set(ip, { count: 1, resetAt: now + CHEF_AUTH_RATE_WINDOW_MS });
+  } else {
+    entry.count += 1;
+  }
+}
+
+function clearChefAuthFailures(req) {
+  chefAuthFailures.delete(getClientIp(req));
+}
+
 async function startServer() {
   await initDatabase();
 
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+
+  app.use((req, res, next) => {
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+      .split(',')[0]
+      .trim()
+      .toLowerCase()
+      .split(':')[0];
+    const isLocalHost = hostHeader === 'localhost' || hostHeader === '127.0.0.1';
+    const isAiStudioPreviewHost = hostHeader.endsWith('.run.app');
+    const isHttps =
+      req.secure ||
+      String(req.headers['x-forwarded-proto'] || '')
+        .toLowerCase()
+        .includes('https');
+
+    if (isHttps || (!isLocalHost && hostHeader)) {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains; preload'
+      );
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), geolocation=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()'
+    );
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+
+    if (!isLocalHost && !isAiStudioPreviewHost) {
+      res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+    }
+
+    const frameAncestors = isAiStudioPreviewHost
+      ? "frame-ancestors 'self' https://aistudio.google.com https://*.google.com https://*.googleusercontent.com"
+      : "frame-ancestors 'self'";
+
+    const cspDirectives = [
+      "default-src 'self'",
+      "script-src 'self'",
+      "style-src 'self' https://fonts.googleapis.com",
+      "font-src 'self' https://fonts.gstatic.com data:",
+      "img-src 'self' https: data: blob:",
+      "connect-src 'self' https:",
+      "manifest-src 'self'",
+      "worker-src 'self'",
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      frameAncestors,
+      ...(isHttps ? ['upgrade-insecure-requests'] : []),
+    ];
+    res.setHeader('Content-Security-Policy', cspDirectives.join('; '));
+
+    next();
+  });
 
   const allowedCorsOrigins = String(process.env.CORS_ORIGIN || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
   if (allowedCorsOrigins.length > 0) {
+    const allowAllOrigins = allowedCorsOrigins.includes('*');
     app.use((req, res, next) => {
       const origin = req.headers.origin;
-      if (
-        origin &&
-        (allowedCorsOrigins.includes('*') || allowedCorsOrigins.includes(origin))
-      ) {
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Vary', 'Origin');
-        res.setHeader('Access-Control-Allow-Credentials', 'true');
+      if (origin && (allowAllOrigins || allowedCorsOrigins.includes(origin))) {
+        res.setHeader('Access-Control-Allow-Origin', allowAllOrigins ? '*' : origin);
+        if (!allowAllOrigins) {
+          res.setHeader('Vary', 'Origin');
+          res.setHeader('Access-Control-Allow-Credentials', 'true');
+        }
         res.setHeader(
           'Access-Control-Allow-Headers',
           'Content-Type, Authorization, X-Requested-With, X-Webhook-Secret'
@@ -568,6 +661,12 @@ async function startServer() {
   });
 
   app.post('/api/chef/setup-pin', async (req, res) => {
+    if (isChefAuthRateLimited(req)) {
+      return res.status(429).json({
+        error: 'تم تجاوز الحد المسموح للمحاولات. يرجى الانتظار والمحاولة مجدداً.',
+      });
+    }
+
     const envPin = (process.env.CHEF_PIN || '').trim();
     if (envPin) {
       return res.status(403).json({
@@ -582,9 +681,11 @@ async function startServer() {
 
     const pin = String((req.body && req.body.pin) || '').trim();
     if (pin.length < 4 || pin.length > 32) {
+      recordChefAuthFailure(req);
       return res.status(400).json({ error: 'يجب أن يتكون رمز الدخول من 4 أحرف أو أرقام على الأقل.' });
     }
 
+    clearChefAuthFailures(req);
     await updateSettings({ adminPinHash: hashPin(pin) });
     const token = createSessionToken();
     setSessionCookie(res, token);
@@ -592,6 +693,12 @@ async function startServer() {
   });
 
   app.post('/api/chef/auth', async (req, res) => {
+    if (isChefAuthRateLimited(req)) {
+      return res.status(429).json({
+        error: 'تم تجاوز عدد محاولات الدخول المسموح بها. يرجى الانتظار 15 دقيقة والمحاولة مجدداً.',
+      });
+    }
+
     const pin = String((req.body && req.body.pin) || '').trim();
     if (!pin) {
       return res.status(400).json({ error: 'يرجى إدخال رمز الدخول.' });
@@ -610,9 +717,11 @@ async function startServer() {
     }
 
     if (!valid) {
+      recordChefAuthFailure(req);
       return res.status(401).json({ error: 'رمز الدخول غير صحيح.' });
     }
 
+    clearChefAuthFailures(req);
     const token = createSessionToken();
     setSessionCookie(res, token);
     res.json({ authenticated: true, token });
